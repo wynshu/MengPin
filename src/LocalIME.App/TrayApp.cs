@@ -43,7 +43,9 @@ internal sealed class TrayApp : ApplicationContext
         var cellEntries = CellStore.LoadAll(_cellsDir);
         _dict = PinyinDictionary.Load(dictPath, _userDict, cellEntries);
         sw.Stop();
+        bool firstRun = !File.Exists(_settingsPath);
         _settings = ImeSettings.Load(_settingsPath);
+        if (firstRun && !AutoStartHelper.IsEnabled()) AutoStartHelper.Set(true);
         _settings.AutoStart = AutoStartHelper.IsEnabled();
         _engine = new PinyinEngine(_dict, _userDict, _settings);
         _form = new CandidateForm();
@@ -75,15 +77,13 @@ internal sealed class TrayApp : ApplicationContext
         _tray = new NotifyIcon
         {
             ContextMenuStrip = _menu,
-            Visible = true,
         };
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) _controller.ToggleMode(); };
         _controller.ModeChanged += UpdateTray;
 
         _statusBar = new StatusBarForm(_controller, OpenSettings);
-        if (_settings.ShowStatusBar) _statusBar.Show();
-
         UpdateTray();
+        if (_settings.ShowStatusBar) _statusBar.Show();
     }
 
     private void OpenSettings()
@@ -219,6 +219,7 @@ internal sealed class TrayApp : ApplicationContext
         _icon = LoadTrayIcon(cn, _settings.SkinId);
         _tray.Icon = _icon;
         _tray.Text = $"萌拼输入法（{(cn ? "中文" : "英文")}）";
+        _tray.Visible = true;
         _toggleItem.Text = cn ? "切换到英文 (Shift)" : "切换到中文 (Shift)";
         _form.SetSkin(_settings.SkinId);
         _controller.SetSkin(_settings.SkinId);

@@ -295,6 +295,64 @@ int wmain(int argc, wchar_t** argv)
             Out("  [FAIL] yangle 单字补充异常: " + U(detail));
         }
 
+        // 点击顶部拼音的音节：候选切到该音节单字，选字后剩余拼音继续组合
+        {
+            PinyinEngine eSyl(dict, user);
+            for (char c : std::string("yangle")) eSyl.Append(c);
+            auto spans = eSyl.HeaderSyllables();
+            bool spanOk = spans.size() == 2 && spans[0].first == 0 && spans[0].second == 4 &&
+                          spans[1].first == 5 && spans[1].second == 2;
+            if (spanOk) { gPass++; Out("  [OK] yang'le 顶部音节点选区间"); }
+            else { gFail++; Out("  [FAIL] 顶部音节点选区间"); }
+
+            bool focusOk = eSyl.FocusSyllable(0) && eSyl.HasSyllableFocus() && eSyl.FocusedSyllable() == 0 &&
+                           eSyl.Candidates().size() >= 3 && eSyl.Candidates()[0].text == L"养" &&
+                           eSyl.Candidates()[0].source == Source::SingleChar;
+            for (size_t i = 0; focusOk && i < eSyl.Candidates().size(); i++)
+                if (eSyl.Candidates()[i].text.size() != 1) focusOk = false;
+            if (focusOk) { gPass++; Out("  [OK] 点选 yang 音节显示单字候选"); }
+            else { gFail++; Out("  [FAIL] 点选 yang 音节候选异常"); }
+
+            PinyinEngine eLe(dict, user);
+            eLe.Append('l'); eLe.Append('e');
+            std::wstring topLe = eLe.Candidates().empty() ? L"" : eLe.Candidates()[0].text;
+            bool pickOk = false;
+            if (focusOk)
+            {
+                Candidate picked;
+                bool full = eSyl.Commit(0, picked);
+                bool keep = !full && eSyl.IsComposing() && eSyl.buffer() == "le" && !eSyl.Candidates().empty();
+                if (keep)
+                {
+                    Candidate rest;
+                    full = eSyl.Commit(0, rest);
+                    pickOk = full && rest.text == L"养" + topLe;
+                }
+            }
+            if (pickOk) { gPass++; Out("  [OK] 点选 yang 的单字后剩余 le 继续组合"); }
+            else { gFail++; Out("  [FAIL] 点选音节后提交异常"); }
+
+            PinyinEngine eEsc(dict, user);
+            for (char c : std::string("yangle")) eEsc.Append(c);
+            bool endOk = eEsc.FocusSyllable(0) && eEsc.HasSyllableFocus();
+            if (endOk)
+            {
+                eEsc.EndSyllableFocus();
+                endOk = !eEsc.HasSyllableFocus() && eEsc.FocusedSyllable() == -1 &&
+                        !eEsc.Candidates().empty() && eEsc.Candidates()[0].text == L"养了";
+            }
+            if (endOk) { gPass++; Out("  [OK] Esc 退出音节点选恢复整词候选"); }
+            else { gFail++; Out("  [FAIL] 退出音节点选异常"); }
+
+            PinyinEngine eTail(dict, user);
+            for (char c : std::string("yangle")) eTail.Append(c);
+            Candidate tailOut;
+            bool tailOk = eTail.FocusSyllable(1) && !eTail.Candidates().empty() &&
+                          eTail.Commit(0, tailOut) && tailOut.text == L"养" + topLe && !eTail.IsComposing();
+            if (tailOk) { gPass++; Out("  [OK] 点选末尾音节直接提交 养" + U(topLe)); }
+            else { gFail++; Out("  [FAIL] 点选末尾音节提交异常"); }
+        }
+
         {
             ImeSettings navCfg;
             navCfg.candidateCount = 5;

@@ -297,6 +297,7 @@ private:
     void ToggleChinesePunct();
     void InsertPunctuation(const std::wstring& open, const std::wstring& close);
     void OnWindowPick(int abs);
+    void OnSyllablePick(int index);
 
     bool ShouldEatKey(UINT vk);
     bool HandleCompositionKey(UINT vk, bool shift, bool caps);
@@ -365,7 +366,7 @@ static bool TryVModeChar(UINT vk, bool shift, char& ch)
 // ---------------- CMengPinTsf ----------------
 
 CMengPinTsf::CMengPinTsf()
-    : _window(g_hInst, [this](int abs) { OnWindowPick(abs); })
+    : _window(g_hInst, [this](int abs) { OnWindowPick(abs); }, [this](int index) { OnSyllablePick(index); })
 {
     _cfg = ImeSettings();
 }
@@ -604,7 +605,8 @@ void CMengPinTsf::ShowCandidateWindowForCurrent()
         return;
     }
     _window.Show(_engine->DisplayBuffer(), _engine->Candidates(), _engine->Page(), _engine->SelectedIndex(),
-                 _engine->PageSize(), false, _cfg.skinId, _anchor);
+                 _engine->PageSize(), false, _cfg.skinId, _anchor,
+                 _engine->HeaderSyllables(), _engine->FocusedSyllable());
 }
 
 void CMengPinTsf::FinishComposition(const std::wstring& finalText, bool cancel)
@@ -781,6 +783,12 @@ void CMengPinTsf::OnWindowPick(int abs)
     CommitIndex(abs);
 }
 
+void CMengPinTsf::OnSyllablePick(int index)
+{
+    if (!_engine) return;
+    if (_engine->FocusSyllable(index)) ShowCandidateWindowForCurrent();
+}
+
 STDMETHODIMP CMengPinTsf::OnSetFocus(ITfDocumentMgr* pdimFocus, ITfDocumentMgr* pdimPrevFocus)
 {
     ITfContext* top = nullptr;
@@ -918,14 +926,23 @@ bool CMengPinTsf::HandleCompositionKey(UINT vk, bool shift, bool caps)
             FinishComposition(L"", true);
         }
         return true;
-    case 0x1B: // Esc
-        CancelComposition();
+    case 0x1B: // Esc：点选了音节时先退出音节点选
+        if (e->HasSyllableFocus())
+        {
+            e->EndSyllableFocus();
+            ShowCandidateWindowForCurrent();
+        }
+        else
+        {
+            CancelComposition();
+        }
         return true;
     case 0x09: // Tab：先提交，按键本身不拦截
         CommitSelectedOrRaw();
         return false;
-    case 0x0D: // Enter：原文上屏
-        CommitRawInput();
+    case 0x0D: // Enter：点选音节时提交该字，否则原文上屏
+        if (e->HasSyllableFocus()) CommitSelectedOrRaw();
+        else CommitRawInput();
         return true;
     case 0x20: // 空格：提交选中/首选
         CommitSelectedOrRaw();

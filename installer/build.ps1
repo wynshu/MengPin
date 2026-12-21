@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Makensis = ""
 )
 
@@ -23,6 +23,9 @@ Start-Sleep -Milliseconds 400
 if (Test-Path 'dist') { Remove-Item 'dist' -Recurse -Force }
 New-Item -ItemType Directory -Force 'dist', 'release' | Out-Null
 
+Write-Host '编译原生 C++17 / TSF 输入法…'
+& (Join-Path $PSScriptRoot '..\native\tsf\build.ps1')
+
 Write-Host '发布自包含的 64 位 Windows 程序（目标电脑无需安装 .NET）…'
 dotnet publish src/LocalIME.App/LocalIME.App.csproj `
     -c Release -r win-x64 --self-contained true `
@@ -30,8 +33,16 @@ dotnet publish src/LocalIME.App/LocalIME.App.csproj `
     -o dist --nologo -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
 
-foreach ($required in @('dist/MengPin.exe', 'dist/data/MengPin.dict.tsv', 'dist/data/word_pairs.tsv', 'dist/data/cells/MengPin.Anime.tsv', 'LICENSE', 'licenses/THIRD_PARTY_NOTICES.md', 'components/skins/anime-purple.json')) {
+# 发布产物不得携带开发机的个人配置、学习记录或日志。
+foreach ($forbidden in @('dist/config', 'dist/data/user_dict.tsv', 'dist/data/settings.tsv', 'dist/data/ime.log', 'dist/data/caret_anchor.tsv')) {
+    if (Test-Path $forbidden) { Remove-Item $forbidden -Recurse -Force }
+}
+
+foreach ($required in @('dist/MengPin.exe', 'dist/data/MengPin.dict.tsv', 'dist/data/word_pairs.tsv', 'dist/data/cells/MengPin.Anime.tsv', 'native/build/MengPinTsf.dll', 'native/build/MengPinTsf.ico', 'installer/tsf-elevate.ps1', 'installer/tsf-register.ps1', 'installer/tsf-unregister.ps1', 'installer/tsf-register.cmd', 'installer/tsf-unregister.cmd', 'LICENSE', 'licenses/THIRD_PARTY_NOTICES.md', 'components/skins/anime-purple.json')) {
     if (-not (Test-Path $required)) { throw "缺少打包文件：$required" }
+}
+foreach ($forbidden in @('dist/config', 'dist/data/user_dict.tsv', 'dist/data/settings.tsv', 'dist/data/ime.log', 'dist/data/caret_anchor.tsv')) {
+    if (Test-Path $forbidden) { throw "发布目录残留用户数据：$forbidden" }
 }
 
 Write-Host "使用 NSIS 编译图形安装包：$Makensis"
@@ -49,7 +60,6 @@ $hash | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
     $hash
     ""
     "文件大小：$((Get-Item $setup).Length) 字节"
-    "构建时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
 ) | Set-Content -LiteralPath 'release/SHA256.txt' -Encoding utf8
 
 Write-Host ''

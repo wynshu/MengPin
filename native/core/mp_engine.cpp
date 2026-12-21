@@ -207,9 +207,84 @@ int PinyinEngine::PageStart() const
     return Page() * PageSize();
 }
 
+void PinyinEngine::ClearSyllableFocus()
+{
+    _syllableFocus = false;
+    _focusSyllable = -1;
+    _focusPrefix.clear();
+    _focusSuffix.clear();
+}
+
+std::vector<std::pair<int, int>> PinyinEngine::HeaderSyllables() const
+{
+    std::vector<std::pair<int, int>> spans;
+    if (!_pendingText.empty() || !_corrected.empty() || IsVMode()) return spans;
+    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_buffer);
+    if (parts.size() < 2) return spans;
+    std::string shown = settings.syllableSeparator ? PinyinSyllables::Separate(_buffer) : _buffer;
+    bool quoted = shown.size() != _buffer.size();
+    int pos = 0;
+    for (size_t i = 0; i < parts.size(); i++)
+    {
+        if (i > 0 && quoted) pos++;
+        spans.emplace_back(pos, (int)parts[i].size());
+        pos += (int)parts[i].size();
+    }
+    return spans;
+}
+
+bool PinyinEngine::FocusSyllable(int index)
+{
+    if (!_pendingText.empty() || !_corrected.empty() || IsVMode()) return false;
+    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_buffer);
+    if (parts.size() < 2 || index < 0 || index >= (int)parts.size()) return false;
+
+    const std::vector<DictEntry*>* entries = nullptr;
+    if (!_dict.TryGetExact(parts[index], entries) || !entries) return false;
+    std::vector<Candidate> list;
+    for (DictEntry* e : *entries)
+        if (IsSingleCharWord(e->word))
+            list.push_back(Candidate{e->word, e->pinyin, e->effectiveWeight(), Source::SingleChar, e});
+    if (list.empty()) return false;
+    std::stable_sort(list.begin(), list.end(), [](const Candidate& a, const Candidate& b) { return a.weight > b.weight; });
+    if (list.size() > 60) list.resize(60);
+
+    std::wstring prefix;
+    for (int i = 0; i < index; i++)
+    {
+        const std::vector<DictEntry*>* pre = nullptr;
+        DictEntry* best = nullptr;
+        if (_dict.TryGetExact(parts[i], pre) && pre && !pre->empty())
+        {
+            for (DictEntry* e : *pre)
+                if (IsSingleCharWord(e->word) && (!best || e->effectiveWeight() > best->effectiveWeight())) best = e;
+            if (!best) best = (*pre)[0];
+        }
+        prefix += best ? best->word : WideFromAscii(parts[i]);
+    }
+    std::string suffix;
+    for (size_t i = (size_t)index + 1; i < parts.size(); i++) suffix += parts[i];
+
+    _syllableFocus = true;
+    _focusSyllable = index;
+    _focusPrefix = prefix;
+    _focusSuffix = suffix;
+    _candidates = std::move(list);
+    _selectedIndex = 0;
+    return true;
+}
+
+void PinyinEngine::EndSyllableFocus()
+{
+    if (!_syllableFocus) return;
+    ClearSyllableFocus();
+    Refresh();
+}
+
 bool PinyinEngine::Append(char ch)
 {
     if ((int)_buffer.size() >= MaxBufferLength) return false;
+    ClearSyllableFocus();
     _buffer.push_back(ch);
     Refresh();
     return true;
@@ -218,12 +293,14 @@ bool PinyinEngine::Append(char ch)
 void PinyinEngine::Backspace()
 {
     if (_buffer.empty()) return;
+    ClearSyllableFocus();
     _buffer.pop_back();
     Refresh();
 }
 
 void PinyinEngine::Cancel()
 {
+    ClearSyllableFocus();
     _buffer.clear();
     _pendingText.clear();
     _corrected.clear();
@@ -259,6 +336,24 @@ bool PinyinEngine::Commit(int index, Candidate& out)
     }
     Candidate c = _candidates[index];
     Learn(c);
+    if (_syllableFocus)
+    {
+        std::wstring pending = _focusPrefix + c.text;
+        std::string rest = _focusSuffix;
+        ClearSyllableFocus();
+        _pendingText += pending;
+        _buffer = rest;
+        if (_buffer.empty())
+        {
+            std::wstring text = _pendingText;
+            Cancel();
+            NoteCommitted(text);
+            out = Candidate{text, c.pinyin, c.weight, c.source, nullptr};
+            return true;
+        }
+        Refresh();
+        return false;
+    }
     if (c.source == Source::SingleChar && _buffer.size() > 1)
     {
         _pendingText += c.text;

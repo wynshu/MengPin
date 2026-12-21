@@ -30,6 +30,7 @@ internal sealed class ImeController : IDisposable
         _engine = engine;
         _form = form;
         _form.CandidateClicked += OnCandidateClicked;
+        _form.SyllableClicked += OnSyllableClicked;
         ChineseMode = !engine.Settings.StartEnglish;
         _hook = new KeyboardHook(this);
         if (!_hook.Install()) throw new InvalidOperationException("无法安装全局键盘钩子");
@@ -79,6 +80,12 @@ internal sealed class ImeController : IDisposable
     {
         if (_assoc.Count > 0) CommitAssocIndex(absoluteIndex);
         else CommitIndex(absoluteIndex);
+    }
+
+    private void OnSyllableClicked(int index)
+    {
+        if (!_engine.IsComposing) return;
+        if (_engine.FocusSyllable(index)) UpdateView();
     }
 
     public bool HandleKeyDown(int vk, bool ctrl, bool alt, bool shift, bool win)
@@ -350,14 +357,23 @@ internal sealed class ImeController : IDisposable
                 if (_engine.IsComposing) UpdateView();
                 else _form.HideView();
                 return true;
-            case 0x1B: // Esc
-                CancelComposition();
+            case 0x1B: // Esc：点选了音节时先退出音节点选
+                if (_engine.HasSyllableFocus)
+                {
+                    _engine.EndSyllableFocus();
+                    UpdateView();
+                }
+                else
+                {
+                    CancelComposition();
+                }
                 return true;
             case 0x09: // Tab：先提交当前候选，Tab 本身照常传给目标窗口
                 CommitSelectedOrRaw();
                 return false;
-            case 0x0D: // Enter：把拼音原文当英文上屏（和主流输入法一致），不带中文候选
-                CommitRawInput();
+            case 0x0D: // Enter：点选音节时提交该字，否则把拼音原文当英文上屏
+                if (_engine.HasSyllableFocus) CommitSelectedOrRaw();
+                else CommitRawInput();
                 return true;
             case 0x20: // Space：提交首选；没有候选的纯字母串按英文上屏并补空格
                 if (_engine.Candidates.Count == 0 && IsAsciiWord(_engine.Buffer))
@@ -419,7 +435,8 @@ internal sealed class ImeController : IDisposable
             return;
         }
         SyncFormOptions();
-        _form.ShowView(_engine.DisplayBuffer, _engine.Candidates, _engine.Page, _engine.SelectedIndex, GetAnchor());
+        _form.ShowView(_engine.DisplayBuffer, _engine.Candidates, _engine.Page, _engine.SelectedIndex, GetAnchor(),
+                       syllables: _engine.HeaderSyllables(), focusSyllable: _engine.FocusedSyllable);
     }
 
     private void CommitIndex(int index)

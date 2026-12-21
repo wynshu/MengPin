@@ -65,8 +65,9 @@ int ItemWidth(HDC dc, HFONT candFont, HFONT numFont, const mp::Candidate& c, int
 
 } // namespace
 
-CandidateWindow::CandidateWindow(HINSTANCE hInst, std::function<void(int)> onPick)
-    : _hInst(hInst), _onPick(std::move(onPick))
+CandidateWindow::CandidateWindow(HINSTANCE hInst, std::function<void(int)> onPick,
+                                 std::function<void(int)> onSyllablePick)
+    : _hInst(hInst), _onPick(std::move(onPick)), _onSyllablePick(std::move(onSyllablePick))
 {
 }
 
@@ -134,6 +135,16 @@ LRESULT CandidateWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_LBUTTONDOWN:
     {
         POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        int syl = -1;
+        for (const Hit& h : _syllableHits)
+        {
+            if (PtInRect(&h.rect, pt)) { syl = h.absIndex; break; }
+        }
+        if (syl >= 0 && _onSyllablePick)
+        {
+            _onSyllablePick(syl);
+            return 0;
+        }
         int pick = -1;
         for (const Hit& h : _hits)
         {
@@ -145,14 +156,20 @@ LRESULT CandidateWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_MOUSEMOVE:
     {
         POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        int syl = -1;
+        for (const Hit& h : _syllableHits)
+        {
+            if (PtInRect(&h.rect, pt)) { syl = h.absIndex; break; }
+        }
         int hit = -1;
         for (const Hit& h : _hits)
         {
             if (PtInRect(&h.rect, pt)) { hit = h.absIndex; break; }
         }
-        if (hit != _hover)
+        if (hit != _hover || syl != _hoverSyllable)
         {
             _hover = hit;
+            _hoverSyllable = syl;
             InvalidateRect(_hwnd, nullptr, FALSE);
         }
         return 0;
@@ -205,7 +222,8 @@ void CandidateWindow::Recalc()
 }
 
 void CandidateWindow::Show(const std::wstring& header, const std::vector<mp::Candidate>& cands, int page,
-                           int selected, int pageSize, bool assoc, int skinId, POINT anchor)
+                           int selected, int pageSize, bool assoc, int skinId, POINT anchor,
+                           const std::vector<std::pair<int, int>>& syllableSpans, int focusSyllable)
 {
     if (!EnsureWindow()) return;
     _header = header;
@@ -217,6 +235,9 @@ void CandidateWindow::Show(const std::wstring& header, const std::vector<mp::Can
     _assoc = assoc;
     _skinId = std::max(0, std::min(5, skinId));
     _hover = -1;
+    _hoverSyllable = -1;
+    _syllableSpans = syllableSpans;
+    _focusSyllable = focusSyllable;
 
     Recalc();
 
@@ -243,6 +264,7 @@ void CandidateWindow::Hide()
 {
     if (_hwnd && IsWindowVisible(_hwnd)) ShowWindow(_hwnd, SW_HIDE);
     _hits.clear();
+    _syllableHits.clear();
 }
 
 void CandidateWindow::Paint(HDC target, int w, int h)
@@ -294,8 +316,37 @@ void CandidateWindow::Paint(HDC target, int w, int h)
     const int rowH = 31;
     const int itemGap = 2;
 
-    // 拼音/组合串
+    // 拼音/组合串：按音节划分点击区域
     SIZE cs = TextSize(mem, fComp, _header);
+    _syllableHits.clear();
+    for (size_t si = 0; si < _syllableSpans.size(); si++)
+    {
+        int st = _syllableSpans[si].first, len = _syllableSpans[si].second;
+        if (st < 0 || len <= 0 || st + len > (int)_header.size()) continue;
+        SIZE pre = TextSize(mem, fComp, _header.substr(0, (size_t)st));
+        SIZE seg = TextSize(mem, fComp, _header.substr((size_t)st, (size_t)len));
+        RECT r = {contentX + pre.cx - 2, headerTop + 2, contentX + pre.cx + seg.cx + 2, headerTop + headerH - 2};
+        bool focused = (int)si == _focusSyllable;
+        bool hovered = (int)si == _hoverSyllable;
+        if (focused || hovered)
+        {
+            HBRUSH hb = CreateSolidBrush(Hex(sk.hover));
+            HRGN pill = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 12, 12);
+            FillRgn(mem, pill, hb);
+            DeleteObject(pill);
+            DeleteObject(hb);
+            if (focused)
+            {
+                HPEN up = CreatePen(PS_SOLID, 2, Hex(sk.selTo));
+                HGDIOBJ op = SelectObject(mem, up);
+                MoveToEx(mem, r.left + 3, r.bottom + 2, nullptr);
+                LineTo(mem, r.right - 3, r.bottom + 2);
+                SelectObject(mem, op);
+                DeleteObject(up);
+            }
+        }
+        _syllableHits.push_back(Hit{r, (int)si});
+    }
     DrawTextAt(mem, fComp, _header, contentX, headerTop + (headerH - cs.cy) / 2, Hex(sk.composition));
 
     // 分隔线

@@ -5,7 +5,7 @@
 - 上游：https://github.com/iDvel/rime-ice
 - 许可证：GNU GPL v3，见 `../../licenses/rime-ice-GPL-3.0.txt`
 - 原路径：`cn_dicts/base.dict.yaml`、`cn_dicts/8105.dict.yaml`
-- 本仓库取得文件日期：2026-12-20
+- 本仓库取得文件日期：2026-10-01
 - 记录的上游 main 提交：`a324536f15d62f0f46315c4ee93f58d01d294342`
 
 注意：日期和提交号用于说明本次整理时的来源快照。若替换为其他版本，请同时更新本文件并重新运行：

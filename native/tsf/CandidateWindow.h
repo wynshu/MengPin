@@ -9,11 +9,12 @@
 class CandidateWindow
 {
 public:
-    CandidateWindow(HINSTANCE hInst, std::function<void(int)> onPick);
+    CandidateWindow(HINSTANCE hInst, std::function<void(int)> onPick, std::function<void(int)> onSyllablePick = nullptr);
     ~CandidateWindow();
 
     void Show(const std::wstring& header, const std::vector<mp::Candidate>& cands, int page, int selected,
-              int pageSize, bool assoc, int skinId, POINT anchor);
+              int pageSize, bool assoc, int skinId, POINT anchor,
+              const std::vector<std::pair<int, int>>& syllableSpans = {}, int focusSyllable = -1);
     void Hide();
     bool Visible() const { return _hwnd != nullptr && IsWindowVisible(_hwnd) != FALSE; }
 
@@ -26,6 +27,7 @@ private:
 
     HINSTANCE _hInst;
     std::function<void(int)> _onPick;
+    std::function<void(int)> _onSyllablePick;
     HWND _hwnd = nullptr;
     std::wstring _header;
     std::vector<mp::Candidate> _cands;
@@ -33,11 +35,15 @@ private:
     int _selected = -1;
     int _pageSize = 5;
     int _hover = -1;
+    int _hoverSyllable = -1;
     bool _assoc = false;
     int _skinId = 0;
     int _width = 0;
     int _height = 0;
     std::vector<Hit> _hits;
+    std::vector<std::pair<int, int>> _syllableSpans;
+    std::vector<Hit> _syllableHits;
+    int _focusSyllable = -1;
 
     bool EnsureWindow();
     void Recalc();

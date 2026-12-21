@@ -74,6 +74,10 @@ internal sealed class CandidateForm : Form
     private Point _downScreen;
     private Point _dragOffset;
     private readonly List<(Rectangle Rect, int AbsIndex)> _hits = new();
+    private IReadOnlyList<(int Start, int Length)> _syllables = Array.Empty<(int, int)>();
+    private int _focusSyllable = -1;
+    private int _hoverSyllable = -1;
+    private readonly List<(Rectangle Rect, int Index)> _headerHits = new();
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int PageSize { get; set; } = PinyinEngine.MinPageSize;
@@ -84,6 +88,7 @@ internal sealed class CandidateForm : Form
     private string Display(Candidate c) => Traditional ? TradConverter.Convert(c.Text) : c.Text;
 
     public event Action<int>? CandidateClicked;
+    public event Action<int>? SyllableClicked;
 
     public CandidateForm()
     {
@@ -128,7 +133,8 @@ internal sealed class CandidateForm : Form
         }
     }
 
-    public void ShowView(string buffer, IReadOnlyList<Candidate> cands, int page, int selectedIndex, Point anchor, bool assoc = false)
+    public void ShowView(string buffer, IReadOnlyList<Candidate> cands, int page, int selectedIndex, Point anchor, bool assoc = false,
+                         IReadOnlyList<(int Start, int Length)>? syllables = null, int focusSyllable = -1)
     {
         _buffer = buffer;
         _cands = cands as List<Candidate> ?? new List<Candidate>(cands);
@@ -136,6 +142,9 @@ internal sealed class CandidateForm : Form
         _selected = selectedIndex;
         _assoc = assoc;
         _hoverAbs = -1;
+        _syllables = syllables ?? Array.Empty<(int, int)>();
+        _focusSyllable = focusSyllable;
+        _hoverSyllable = -1;
         RecalcSize();
         PlaceNear(anchor);
         if (Log.Enabled) Log.Write($"ShowView buf={buffer} n={_cands.Count} page={_page} assoc={assoc} size={Size.Width}x{Size.Height} loc={Location.X},{Location.Y}");
@@ -147,6 +156,8 @@ internal sealed class CandidateForm : Form
     {
         if (Visible) Hide();
         _hits.Clear();
+        _headerHits.Clear();
+        _hoverSyllable = -1;
         _userPositioned = false;
     }
 
@@ -256,7 +267,31 @@ internal sealed class CandidateForm : Form
 
         int textX = ContentX;
         var csize = Measure(_buffer, _compFont);
+        _headerHits.Clear();
+        for (int i = 0; i < _syllables.Count; i++)
+        {
+            var (st, len) = _syllables[i];
+            if (st < 0 || len <= 0 || st + len > _buffer.Length) continue;
+            int preW = st == 0 ? 0 : Measure(_buffer[..st], _compFont).Width;
+            int segW = Measure(_buffer.Substring(st, len), _compFont).Width;
+            var hr = new Rectangle(textX + preW - 3, HeaderTop + 1, segW + 6, HeaderHeight - 2);
+            _headerHits.Add((hr, i));
+            bool focused = i == _focusSyllable;
+            bool hovered = i == _hoverSyllable;
+            if (focused || hovered)
+            {
+                using var pill = RoundedRect(hr, 7);
+                using var hb = new SolidBrush(focused ? Color.FromArgb(95, SelFrom) : Color.FromArgb(55, SelTo));
+                g.FillPath(hb, pill);
+            }
+        }
         TextRenderer.DrawText(g, _buffer, _compFont, new Point(textX, HeaderTop + (HeaderHeight - csize.Height) / 2), CompColor, TextFormatFlags.NoPadding);
+        if (_focusSyllable >= 0 && _focusSyllable < _headerHits.Count)
+        {
+            var fr = _headerHits[_focusSyllable].Rect;
+            using var up = new Pen(SelTo, 2f);
+            g.DrawLine(up, fr.Left + 4, fr.Bottom + 2, fr.Right - 4, fr.Bottom + 2);
+        }
         SkinShapes.DrawSparkle(g, Math.Min(textX + csize.Width + 9, Width - 18), HeaderTop + 8, 4f, Color.FromArgb(205, PillFrom));
 
         int lineW = Width - ContentX - PadR - 6;
@@ -362,20 +397,37 @@ internal sealed class CandidateForm : Form
                 break;
             }
         }
-        Cursor = hit >= 0 ? Cursors.Hand : Cursors.SizeAll;
+        int syl = -1;
+        foreach (var (rect, idx) in _headerHits)
+        {
+            if (rect.Contains(e.Location))
+            {
+                syl = idx;
+                break;
+            }
+        }
+        Cursor = hit >= 0 || syl >= 0 ? Cursors.Hand : Cursors.SizeAll;
+        bool changed = false;
         if (hit != _hoverAbs)
         {
             _hoverAbs = hit;
-            Invalidate();
+            changed = true;
         }
+        if (syl != _hoverSyllable)
+        {
+            _hoverSyllable = syl;
+            changed = true;
+        }
+        if (changed) Invalidate();
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (!_dragging && _hoverAbs != -1)
+        if (!_dragging && (_hoverAbs != -1 || _hoverSyllable != -1))
         {
             _hoverAbs = -1;
+            _hoverSyllable = -1;
             Invalidate();
         }
     }
@@ -384,6 +436,14 @@ internal sealed class CandidateForm : Form
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
+        foreach (var (rect, idx) in _headerHits)
+        {
+            if (rect.Contains(e.Location))
+            {
+                SyllableClicked?.Invoke(idx);
+                return;
+            }
+        }
         foreach (var (rect, idx) in _hits)
         {
             if (rect.Contains(e.Location))

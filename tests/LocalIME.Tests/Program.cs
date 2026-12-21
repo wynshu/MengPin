@@ -265,6 +265,59 @@ Console.WriteLine("\n== 模糊音（平翘舌 / 前后鼻音 / n-l / f-h） ==")
     if (ok) { pass++; Console.WriteLine($"  [OK] yangle 词组截到一页半，后面补首音节单字：{string.Join(" ", yl.Skip(keep).Take(5).Select(c => c.Text))}"); }
     else { fail++; Console.WriteLine($"  [FAIL] yangle 单字补充异常：{string.Join(" ", yl.Take(keep + 5).Select(c => $"{c.Text}<{c.Source}>"))}"); }
 
+    // 点击顶部拼音的音节：候选切到该音节单字，选字后剩余拼音继续组合
+    {
+        var eSyl = new PinyinEngine(dict, user);
+        foreach (char c in "yangle") eSyl.Append(c);
+        var spans = eSyl.HeaderSyllables();
+        bool spanOk = spans.Count == 2 && spans[0] == (0, 4) && spans[1] == (5, 2);
+        if (spanOk) { pass++; Console.WriteLine("  [OK] yang'le 顶部音节点选区间"); }
+        else { fail++; Console.WriteLine($"  [FAIL] 顶部音节点选区间：{string.Join(" ", spans.Select(s => s.ToString()))}"); }
+
+        bool focusOk = eSyl.FocusSyllable(0) && eSyl.HasSyllableFocus && eSyl.FocusedSyllable == 0 &&
+                       eSyl.Candidates.Count >= 3 && eSyl.Candidates[0].Text == "养" &&
+                       eSyl.Candidates[0].Source == CandidateSource.SingleChar &&
+                       eSyl.Candidates.All(c => c.Text.Length == 1);
+        if (focusOk) { pass++; Console.WriteLine("  [OK] 点选 yang 音节显示单字候选"); }
+        else { fail++; Console.WriteLine("  [FAIL] 点选 yang 音节候选异常"); }
+
+        var eLe = new PinyinEngine(dict, user);
+        eLe.Append('l'); eLe.Append('e');
+        string topLe = eLe.Candidates.Count > 0 ? eLe.Candidates[0].Text : "";
+        bool pickOk = false;
+        if (focusOk)
+        {
+            bool full = eSyl.Commit(0) != null;
+            bool kept = !full && eSyl.IsComposing && eSyl.Buffer == "le" && eSyl.Candidates.Count > 0;
+            if (kept)
+            {
+                var rest = eSyl.Commit(0);
+                pickOk = rest != null && rest.Text == "养" + topLe;
+            }
+        }
+        if (pickOk) { pass++; Console.WriteLine("  [OK] 点选 yang 的单字后剩余 le 继续组合"); }
+        else { fail++; Console.WriteLine("  [FAIL] 点选音节后提交异常"); }
+
+        var eEsc = new PinyinEngine(dict, user);
+        foreach (char c in "yangle") eEsc.Append(c);
+        bool endOk = eEsc.FocusSyllable(0) && eEsc.HasSyllableFocus;
+        if (endOk)
+        {
+            eEsc.EndSyllableFocus();
+            endOk = !eEsc.HasSyllableFocus && eEsc.FocusedSyllable == -1 &&
+                    eEsc.Candidates.Count > 0 && eEsc.Candidates[0].Text == "养了";
+        }
+        if (endOk) { pass++; Console.WriteLine("  [OK] Esc 退出音节点选恢复整词候选"); }
+        else { fail++; Console.WriteLine("  [FAIL] 退出音节点选异常"); }
+
+        var eTail = new PinyinEngine(dict, user);
+        foreach (char c in "yangle") eTail.Append(c);
+        var tailOut = eTail.FocusSyllable(1) && eTail.Candidates.Count > 0 ? eTail.Commit(0) : null;
+        bool tailOk = tailOut != null && tailOut.Text == "养" + topLe && !eTail.IsComposing;
+        if (tailOk) { pass++; Console.WriteLine($"  [OK] 点选末尾音节直接提交 {tailOut!.Text}"); }
+        else { fail++; Console.WriteLine("  [FAIL] 点选末尾音节提交异常"); }
+    }
+
     // 翻页和移动高亮不循环：第一页向前仍停第一页，末页向后仍停末页
     var eNav = new PinyinEngine(dict, user, new ImeSettings { CandidateCount = 5 });
     foreach (char c in "ni") eNav.Append(c);

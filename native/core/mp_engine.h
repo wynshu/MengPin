@@ -36,6 +36,13 @@ public:
     int Page() const;
     int PageStart() const;
 
+    // 顶部拼音音节点选：返回 DisplayBuffer 中可点击的音节区间 (start, len)
+    std::vector<std::pair<int, int>> HeaderSyllables() const;
+    bool HasSyllableFocus() const { return _syllableFocus; }
+    int FocusedSyllable() const { return _syllableFocus ? _focusSyllable : -1; }
+    bool FocusSyllable(int index);
+    void EndSyllableFocus();
+
     bool Append(char ch);
     void Backspace();
     void Cancel();
@@ -66,6 +73,12 @@ private:
     int _selectedIndex = -1;
     std::wstring _context;
     std::wstring _lastCommitted;
+    bool _syllableFocus = false;
+    int _focusSyllable = -1;
+    std::wstring _focusPrefix;
+    std::string _focusSuffix;
+
+    void ClearSyllableFocus();
 
     void Refresh();
     bool HasObviousRepeatedTypo(const std::string& input) const;

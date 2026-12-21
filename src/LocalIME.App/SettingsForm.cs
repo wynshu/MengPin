@@ -112,7 +112,7 @@ internal sealed class SettingsForm : Form
 
         var sideHint = new Label
         {
-            Text = "版本 0.11.0\n\nEsc 可关闭",
+            Text = "版本 0.11.1\n\nEsc 可关闭",
             Font = _hintFont,
             ForeColor = Color.FromArgb(158, 134, 184),
             BackColor = Color.Transparent,

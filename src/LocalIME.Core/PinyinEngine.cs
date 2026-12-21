@@ -33,6 +33,10 @@ public sealed class PinyinEngine
     private int _selectedIndex = -1;
     private string _context = "";
     private string _lastCommitted = "";
+    private bool _syllableFocus;
+    private int _focusSyllable = -1;
+    private string _focusPrefix = "";
+    private string _focusSuffix = "";
 
     public ImeSettings Settings { get; }
 
@@ -92,6 +96,7 @@ public sealed class PinyinEngine
     public bool Append(char ch)
     {
         if (_buffer.Length >= MaxBufferLength) return false;
+        ClearSyllableFocus();
         _buffer += ch;
         Refresh();
         return true;
@@ -100,17 +105,108 @@ public sealed class PinyinEngine
     public void Backspace()
     {
         if (_buffer.Length == 0) return;
+        ClearSyllableFocus();
         _buffer = _buffer[..^1];
         Refresh();
     }
 
     public void Cancel()
     {
+        ClearSyllableFocus();
         _buffer = "";
         _pendingText = "";
         _corrected = null;
         _candidates.Clear();
         _selectedIndex = -1;
+    }
+
+    private void ClearSyllableFocus()
+    {
+        _syllableFocus = false;
+        _focusSyllable = -1;
+        _focusPrefix = "";
+        _focusSuffix = "";
+    }
+
+    public bool HasSyllableFocus => _syllableFocus;
+    public int FocusedSyllable => _syllableFocus ? _focusSyllable : -1;
+
+    // 候选窗顶部拼音里各音节在 DisplayBuffer 中的字符区间
+    public List<(int Start, int Length)> HeaderSyllables()
+    {
+        var spans = new List<(int, int)>();
+        if (_pendingText.Length > 0 || _corrected != null || IsVMode) return spans;
+        var parts = PinyinSyllables.SplitSyllables(_buffer);
+        if (parts == null || parts.Count < 2) return spans;
+        string shown = Settings.SyllableSeparator ? PinyinSyllables.Separate(_buffer) : _buffer;
+        bool quoted = shown.Length != _buffer.Length;
+        int pos = 0;
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (i > 0 && quoted) pos++;
+            spans.Add((pos, parts[i].Length));
+            pos += parts[i].Length;
+        }
+        return spans;
+    }
+
+    // 点击某个音节：候选改为该音节的单字，其余音节在其后继续组合
+    public bool FocusSyllable(int index)
+    {
+        if (_pendingText.Length > 0 || _corrected != null || IsVMode) return false;
+        var parts = PinyinSyllables.SplitSyllables(_buffer);
+        if (parts == null || parts.Count < 2 || index < 0 || index >= parts.Count) return false;
+
+        var list = SingleCharCandidates(parts[index]);
+        if (list.Count == 0) return false;
+
+        var prefix = new System.Text.StringBuilder();
+        for (int i = 0; i < index; i++)
+        {
+            string text = DefaultSyllableText(parts[i]);
+            prefix.Append(text);
+        }
+        _syllableFocus = true;
+        _focusSyllable = index;
+        _focusPrefix = prefix.ToString();
+        _focusSuffix = string.Concat(parts.Skip(index + 1));
+        _candidates.Clear();
+        _candidates.AddRange(list);
+        _selectedIndex = 0;
+        return true;
+    }
+
+    public void EndSyllableFocus()
+    {
+        if (!_syllableFocus) return;
+        ClearSyllableFocus();
+        Refresh();
+    }
+
+    private List<Candidate> SingleCharCandidates(string syllable)
+    {
+        var list = new List<Candidate>();
+        if (!_dict.TryGetExact(syllable, out var entries) || entries == null) return list;
+        foreach (var e in entries)
+        {
+            if (!IsSingleCharWord(e.Word)) continue;
+            list.Add(new Candidate { Text = e.Word, Pinyin = e.Pinyin, Weight = e.EffectiveWeight, Source = CandidateSource.SingleChar, Entry = e });
+        }
+        list.Sort((a, b) => b.Weight.CompareTo(a.Weight));
+        if (list.Count > 60) list.RemoveRange(60, list.Count - 60);
+        return list;
+    }
+
+    private string DefaultSyllableText(string syllable)
+    {
+        if (_dict.TryGetExact(syllable, out var entries) && entries != null && entries.Count > 0)
+        {
+            DictEntry? best = null;
+            foreach (var e in entries)
+                if (IsSingleCharWord(e.Word) && (best == null || e.EffectiveWeight > best.EffectiveWeight)) best = e;
+            return (best ?? entries[0]).Word;
+        }
+        return syllable;
     }
 
     public void MoveSelection(int delta)
@@ -140,6 +236,25 @@ public sealed class PinyinEngine
             return null;
         }
         var c = _candidates[index];
+        if (_syllableFocus)
+        {
+            Learn(c);
+            string focusPending = _focusPrefix + c.Text;
+            string rest = _focusSuffix;
+            ClearSyllableFocus();
+            _pendingText += focusPending;
+            _buffer = rest;
+            if (_buffer.Length == 0)
+            {
+                string text = _pendingText;
+                Cancel();
+                NoteCommitted(text);
+                _queryCache.Clear();
+                return new Candidate { Text = text, Pinyin = c.Pinyin, Weight = c.Weight, Source = c.Source };
+            }
+            Refresh();
+            return null;
+        }
         bool partialSingle = c.Source == CandidateSource.SingleChar && _buffer.Length > 1;
         if (partialSingle)
         {
