@@ -1,0 +1,29 @@
+name: build-and-test
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore MengPin.sln
+      - name: Build
+        run: dotnet build MengPin.sln -c Release --no-restore
+      - name: Engine tests
+        run: dotnet run --project tests/LocalIME.Tests/LocalIME.Tests.csproj -c Release -- data
+      - name: Hit-rate evaluation
+        run: dotnet run --project tests/LocalIME.Tests/LocalIME.Tests.csproj -c Release -- eval data

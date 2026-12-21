@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>LocalIME.App</RootNamespace>
+    <AssemblyName>MengPin</AssemblyName>
+    <AssemblyTitle>萌拼输入法</AssemblyTitle>
+    <Product>MengPin 萌拼输入法</Product>
+    <Authors>MengPin contributors</Authors>
+    <Copyright>Copyright (c) 2026 MengPin contributors</Copyright>
+    <Description>离线、开源的动漫风 Windows 拼音输入法</Description>
+    <Version>0.11.0</Version>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LocalIME.Core\LocalIME.Core.csproj" />
+    <Reference Include="$(NetCoreTargetingPackRoot)\Microsoft.WindowsDesktop.App.Ref\*\ref\net10.0\WindowsBase.dll" />
+    <Reference Include="$(NetCoreTargetingPackRoot)\Microsoft.WindowsDesktop.App.Ref\*\ref\net10.0\UIAutomationClient.dll" />
+    <Reference Include="$(NetCoreTargetingPackRoot)\Microsoft.WindowsDesktop.App.Ref\*\ref\net10.0\UIAutomationTypes.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\data\MengPin.dict.tsv" Link="data\MengPin.dict.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\data\cells\MengPin.Anime.tsv" Link="data\cells\MengPin.Anime.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="..\..\data\word_pairs.tsv" Link="data\word_pairs.tsv">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="Assets\app_en.ico" LogicalName="app_en.ico" />
+    <EmbeddedResource Include="Assets\avatar.png" LogicalName="avatar.png" />
+    <EmbeddedResource Include="Assets\st.txt" LogicalName="st.txt" />
+  </ItemGroup>
+
+</Project>

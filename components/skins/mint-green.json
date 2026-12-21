@@ -1,0 +1,11 @@
+{
+  "Id": 3,
+  "Name": "薄荷绿",
+  "Colors": {
+    "BgFrom": "#F3FFF9", "BgTo": "#E9F8F1", "Border": "#86D3B0",
+    "Composition": "#168566", "Text": "#275B49", "Number": "#1B9C78",
+    "Hint": "#72998A", "Page": "#62A98E", "Hover": "#DDF5E9",
+    "SelectionFrom": "#5BC99E", "SelectionTo": "#68B7A0",
+    "PillFrom": "#5BC99E", "PillTo": "#68B7A0"
+  }
+}

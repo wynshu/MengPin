@@ -1,0 +1,27 @@
+﻿# MengPin 词频校准补丁（项目自维护，GPL-3.0-only）
+# 格式: word <TAB> pinyin <TAB> weight
+# 只上调明显偏离日常输入习惯的词频，不覆盖已有更高权重；
+# tools/build_dict.py 会把这些条目并入 dict.tsv / MengPin.dict.tsv。
+#
+# 单字：xie 首选更符合日常输入习惯（写 > 些）
+写	xie	4200000
+#
+# 常用词：老师不应低于“老是”
+老师	laoshi	820000
+号码	haoma	150000
+是吧	shiba	90000
+好吧	haoba	150000
+走吧	zouba	100000
+来吧	laiba	150000
+行吧	xingba	40000
+对吧	duiba	60000
+可以吧	keyiba	30000
+说的是	shuodeshi	30000
+#
+# 口语短语：让上下文成词判断能命中常见的“动词 + 语气词/补语”
+吃饭吧	chifanba	60000
+回家吧	huijiaba	50000
+睡觉吧	shuijiaoba	40000
+写作业	xiezuoye	90000
+做作业	zuozuoye	80000
+先回	xianhui	45000

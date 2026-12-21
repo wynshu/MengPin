@@ -1,0 +1,11 @@
+{
+  "Id": 2,
+  "Name": "天空蓝",
+  "Colors": {
+    "BgFrom": "#F3FAFF", "BgTo": "#E8F0FF", "Border": "#8FC7F0",
+    "Composition": "#2563EB", "Text": "#27476A", "Number": "#2589D8",
+    "Hint": "#7390A9", "Page": "#6699CC", "Hover": "#DDEFFF",
+    "SelectionFrom": "#64B5F6", "SelectionTo": "#818CF8",
+    "PillFrom": "#64B5F6", "PillTo": "#818CF8"
+  }
+}

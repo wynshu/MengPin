@@ -1,0 +1,11 @@
+{
+  "Id": 5,
+  "Name": "橘子汽水",
+  "Colors": {
+    "BgFrom": "#FFF9F0", "BgTo": "#FFF0E2", "Border": "#F2B279",
+    "Composition": "#D96A23", "Text": "#6F4228", "Number": "#E27B36",
+    "Hint": "#AD8B73", "Page": "#C48B5C", "Hover": "#FFE6CC",
+    "SelectionFrom": "#F2A65A", "SelectionTo": "#E8896A",
+    "PillFrom": "#F2A65A", "PillTo": "#E8896A"
+  }
+}

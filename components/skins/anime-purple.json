@@ -1,0 +1,11 @@
+{
+  "Id": 0,
+  "Name": "动漫粉紫",
+  "Colors": {
+    "BgFrom": "#FFF3F9", "BgTo": "#F0ECFF", "Border": "#FF9AC6",
+    "Composition": "#7C3AED", "Text": "#4A2E63", "Number": "#E0459B",
+    "Hint": "#9678AA", "Page": "#B07CD8", "Hover": "#FFE1EF",
+    "SelectionFrom": "#FF82B8", "SelectionTo": "#9B7BF0",
+    "PillFrom": "#FF7EB6", "PillTo": "#A78BFA"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "Id": 1,
+  "Name": "樱花粉",
+  "Colors": {
+    "BgFrom": "#FFF7F9", "BgTo": "#FFEAF1", "Border": "#F7A8B8",
+    "Composition": "#C84C6D", "Text": "#6E3040", "Number": "#E35D83",
+    "Hint": "#A67985", "Page": "#C9768D", "Hover": "#FFE3EA",
+    "SelectionFrom": "#F48CA8", "SelectionTo": "#E783B5",
+    "PillFrom": "#F48CA8", "PillTo": "#E783B5"
+  }
+}

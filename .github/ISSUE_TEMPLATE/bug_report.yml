@@ -1,0 +1,59 @@
+name: Bug 报告
+description: 报告程序错误或异常行为
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索现有 Issue，确认没有重复报告。
+        请勿附带真实输入记录、用户词库、账号等个人信息；截图和日志请先自行检查。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 发生了什么，和预期有什么不同？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序写出可以稳定复现的操作
+      placeholder: |
+        1. 打开……
+        2. 输入……
+        3. 看到……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MengPin 版本
+      placeholder: 例如 0.1.0（设置窗口或安装目录可查看）
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows 版本与安装方式
+      placeholder: 例如 Windows 11 23H2，MengPinSetup 安装 / 源码构建
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 仅在设置 LOCALIME_DEBUG=1 后才会生成 data/ime.log；请先移除其中的私人内容
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索现有 Issue，没有发现重复
+          required: true
+        - label: 内容中不包含真实输入记录、用户词库或其他个人信息
+          required: true

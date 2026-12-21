@@ -1,0 +1,11 @@
+{
+  "Id": 4,
+  "Name": "暗夜紫",
+  "Colors": {
+    "BgFrom": "#2E263D", "BgTo": "#221D31", "Border": "#8D70B8",
+    "Composition": "#D8B4FE", "Text": "#F4EEFF", "Number": "#F0A6D2",
+    "Hint": "#B7A6C8", "Page": "#C1A3DE", "Hover": "#453655",
+    "SelectionFrom": "#9A6AC3", "SelectionTo": "#7456B5",
+    "PillFrom": "#B275CF", "PillTo": "#8064C5"
+  }
+}
