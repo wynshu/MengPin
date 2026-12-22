@@ -112,7 +112,7 @@ internal sealed class SettingsForm : Form
 
         var sideHint = new Label
         {
-            Text = "版本 0.11.1\n\nEsc 可关闭",
+            Text = "版本 0.12.1\n\nEsc 可关闭",
             Font = _hintFont,
             ForeColor = Color.FromArgb(158, 134, 184),
             BackColor = Color.Transparent,
@@ -504,6 +504,13 @@ internal sealed class SettingsForm : Form
         y += 4;
         y = AddSection(page, "常规候选", y);
         y = AddToggle(page, "动态组词（自动分词 · 整句）", "自动划分音节并组合连续输入内容", y, () => _settings.Segment, v => _settings.Segment = v);
+        y += 4;
+        y = AddSection(page, "双拼输入", y);
+        int spIndex = _settings.Shuangpin == "mengpin" ? 1 : 0;
+        y = AddChoice(page, "双拼方案", "萌拼双拼（自研方案），原生 TSF 版生效；选全拼即关闭", new[] { "全拼（关闭双拼）", "萌拼双拼" }, spIndex, y, idx =>
+        {
+            _settings.Shuangpin = idx == 1 ? "mengpin" : "";
+        });
         y += 4;
         y = AddSection(page, "其他", y);
         y = AddNote(page, "· Ctrl+Shift 由 Windows 用于切换输入法", y);

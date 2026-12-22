@@ -14,7 +14,7 @@
     <Authors>MengPin contributors</Authors>
     <Copyright>Copyright (c) 2026 MengPin contributors</Copyright>
     <Description>离线、开源的动漫风 Windows 拼音输入法</Description>
-    <Version>0.11.1</Version>
+    <Version>0.12.1</Version>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>

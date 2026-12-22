@@ -28,7 +28,8 @@ public:
     std::wstring DisplayBuffer() const;
     const std::string& CorrectedInput() const { return _corrected; }
     bool IsComposing() const { return !_buffer.empty(); }
-    bool IsVMode() const { return !_buffer.empty() && _buffer[0] == 'v'; }
+    bool IsVMode() const;
+    bool ShuangpinActive() const { return !settings.shuangpin.empty(); }
     const std::vector<Candidate>& Candidates() const { return _candidates; }
     int SelectedIndex() const { return _selectedIndex; }
     int PageSize() const;
@@ -67,7 +68,8 @@ private:
     PinyinDictionary& _dict;
     UserDictionary& _user;
     std::vector<Candidate> _candidates;
-    std::string _buffer;
+    std::string _buffer;   // 原始按键（双拼时为双拼按键序列）
+    std::string _full;     // 实际用于查询的拼音（双拼时由 _buffer 转换而来）
     std::wstring _pendingText;
     std::string _corrected;
     int _selectedIndex = -1;

@@ -1,4 +1,5 @@
 #include "mp_engine.h"
+#include "mp_shuangpin.h"
 #include "mp_syllables.h"
 #include "mp_string.h"
 #include <algorithm>
@@ -176,12 +177,23 @@ void PinyinEngine::NoteCommitted(const std::wstring& text)
     _context = joined.size() > (size_t)ContextMaxLength ? joined.substr(joined.size() - ContextMaxLength) : joined;
 }
 
+bool PinyinEngine::IsVMode() const
+{
+    if (_buffer.empty() || _buffer[0] != 'v') return false;
+    if (!ShuangpinActive()) return true;
+    // 双拼里 v 同时是声母 zh：只有 v 后跟非字母（数字、运算符）才进入 V 模式。
+    if (_buffer.size() == 1) return false;
+    char c = _buffer[1];
+    bool syllableKey = (c >= 'a' && c <= 'z');
+    return !syllableKey;
+}
+
 std::wstring PinyinEngine::DisplayBuffer() const
 {
     auto show = [this](const std::string& s) -> std::wstring {
         return WideFromAscii(settings.syllableSeparator ? PinyinSyllables::Separate(s) : s);
     };
-    std::wstring shown = _corrected.empty() ? show(_buffer) : show(_buffer) + L" → " + show(_corrected);
+    std::wstring shown = _corrected.empty() ? show(_full) : show(_full) + L" → " + show(_corrected);
     if (_pendingText.empty()) return shown;
     return _pendingText + L" · " + shown;
 }
@@ -219,10 +231,10 @@ std::vector<std::pair<int, int>> PinyinEngine::HeaderSyllables() const
 {
     std::vector<std::pair<int, int>> spans;
     if (!_pendingText.empty() || !_corrected.empty() || IsVMode()) return spans;
-    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_buffer);
+    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_full);
     if (parts.size() < 2) return spans;
-    std::string shown = settings.syllableSeparator ? PinyinSyllables::Separate(_buffer) : _buffer;
-    bool quoted = shown.size() != _buffer.size();
+    std::string shown = settings.syllableSeparator ? PinyinSyllables::Separate(_full) : _full;
+    bool quoted = shown.size() != _full.size();
     int pos = 0;
     for (size_t i = 0; i < parts.size(); i++)
     {
@@ -236,7 +248,7 @@ std::vector<std::pair<int, int>> PinyinEngine::HeaderSyllables() const
 bool PinyinEngine::FocusSyllable(int index)
 {
     if (!_pendingText.empty() || !_corrected.empty() || IsVMode()) return false;
-    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_buffer);
+    std::vector<std::string> parts = PinyinSyllables::SplitSyllables(_full);
     if (parts.size() < 2 || index < 0 || index >= (int)parts.size()) return false;
 
     const std::vector<DictEntry*>* entries = nullptr;
@@ -302,6 +314,7 @@ void PinyinEngine::Cancel()
 {
     ClearSyllableFocus();
     _buffer.clear();
+    _full.clear();
     _pendingText.clear();
     _corrected.clear();
     _candidates.clear();
@@ -342,7 +355,7 @@ bool PinyinEngine::Commit(int index, Candidate& out)
         std::string rest = _focusSuffix;
         ClearSyllableFocus();
         _pendingText += pending;
-        _buffer = rest;
+        _buffer = ShuangpinActive() ? ShuangpinFromFull(rest, settings.shuangpin) : rest;
         if (_buffer.empty())
         {
             std::wstring text = _pendingText;
@@ -354,10 +367,12 @@ bool PinyinEngine::Commit(int index, Candidate& out)
         Refresh();
         return false;
     }
-    if (c.source == Source::SingleChar && _buffer.size() > 1)
+    // 双拼每个音节固定占两个按键；全拼一个音节可能占多个字符。
+    size_t minKeys = ShuangpinActive() ? 3 : 2;
+    if (c.source == Source::SingleChar && _buffer.size() >= minKeys)
     {
         _pendingText += c.text;
-        _buffer = _buffer.substr(1);
+        _buffer = _buffer.substr(ShuangpinActive() ? 2 : 1);
         Refresh();
         return false;
     }
@@ -442,25 +457,31 @@ void PinyinEngine::Refresh()
     _corrected.clear();
     if (_buffer.empty())
     {
+        _full.clear();
         _selectedIndex = -1;
         return;
     }
 
-    std::vector<Candidate> list = Query(_buffer);
+    // V 模式直接用原始按键；双拼把按键序列转成全拼后再查询。
+    if (IsVMode()) _full = _buffer;
+    else if (ShuangpinActive()) _full = ShuangpinToFull(_buffer, settings.shuangpin);
+    else _full = _buffer;
+
+    std::vector<Candidate> list = Query(_full);
     bool weak = list.empty() || list[0].weight < MinCorrectionWeight;
-    bool obviousTypo = HasObviousRepeatedTypo(_buffer);
+    bool obviousTypo = HasObviousRepeatedTypo(_full);
     bool mixedTop = !list.empty() && (list[0].source == Source::Mixed || list[0].source == Source::Segmented);
     bool worthTrying = weak || (obviousTypo && mixedTop);
 
-    if (settings.correction && worthTrying && _buffer[0] != 'v' && _buffer.size() >= 3 && _buffer.size() <= 12)
+    if (settings.correction && worthTrying && _full[0] != 'v' && _full.size() >= 3 && _full.size() <= 12)
     {
         bool fixedOk = false;
-        if (PinyinSyllables::SplitSyllables(_buffer).empty())
+        if (PinyinSyllables::SplitSyllables(_full).empty())
         {
-            for (size_t i = 0; i + 1 < _buffer.size() && !fixedOk; i++)
+            for (size_t i = 0; i + 1 < _full.size() && !fixedOk; i++)
             {
-                if (_buffer[i] == _buffer[i + 1]) continue;
-                std::string swapped = _buffer;
+                if (_full[i] == _full[i + 1]) continue;
+                std::string swapped = _full;
                 std::swap(swapped[i], swapped[i + 1]);
                 std::vector<Candidate> fixedList = Query(swapped);
                 if (!fixedList.empty() && fixedList[0].weight >= MinCorrectionWeight)
@@ -476,7 +497,7 @@ void PinyinEngine::Refresh()
             std::vector<Candidate> bestCollapsed;
             std::string bestInput;
             long long bestWeight = MinCorrectionWeight - 1;
-            for (const std::string& collapsed : CollapseCandidates(_buffer))
+            for (const std::string& collapsed : CollapseCandidates(_full))
             {
                 std::vector<Candidate> fixedList = Query(collapsed);
                 if (!fixedList.empty() && fixedList[0].weight > bestWeight)

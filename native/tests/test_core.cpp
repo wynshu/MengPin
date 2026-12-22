@@ -818,6 +818,161 @@ int wmain(int argc, wchar_t** argv)
         else { gFail++; Out("  [FAIL] 清空用户词库后 learned=" + std::to_string(learned) + " 剩余=" + std::to_string(ud4.Snapshot().size())); }
     }
 
+    Out("\n== 萌拼双拼（自研方案） ==");
+    {
+        std::wstring spUserPath = std::wstring(tmpDir) + L"mengpin_shuangpin_user.tsv";
+        DeleteFileW(spUserPath.c_str());
+        UserDictionary spUser(spUserPath);
+        PinyinDictionary spDict = PinyinDictionary::Load(dictPath, &spUser);
+        ImeSettings spCfg;
+        spCfg.shuangpin = "mengpin";
+        spCfg.learning = false;
+        PinyinEngine sp(spDict, spUser, spCfg);
+        auto feed = [](PinyinEngine& e, const std::string& keys) {
+            e.Cancel();
+            for (char c : keys) e.Append(c);
+        };
+        auto topOf = [](PinyinEngine& e) -> std::wstring {
+            return e.Candidates().empty() ? L"(空)" : e.Candidates()[0].text;
+        };
+        auto fullTop = [&sp](const std::string& full) -> std::wstring {
+            std::vector<Candidate> list = sp.Query(full);
+            return list.empty() ? L"(空)" : list[0].text;
+        };
+        auto findCandidate = [](PinyinEngine& e, const std::wstring& text) -> int {
+            for (int i = 0; i < (int)e.Candidates().size(); i++)
+                if (e.Candidates()[i].text == text) return i;
+            return -1;
+        };
+
+        feed(sp, "nihc");
+        bool ok = topOf(sp) == L"你好" && sp.DisplayBuffer() == L"ni'hao";
+        if (ok) { gPass++; Out("  [OK] nihc → 你好（显示 ni'hao）"); }
+        else { gFail++; Out("  [FAIL] nihc → " + U(topOf(sp)) + " 显示 " + U(sp.DisplayBuffer())); }
+
+        feed(sp, "vn");
+        std::wstring vn = topOf(sp);
+        feed(sp, "ul");
+        std::wstring ul = topOf(sp);
+        feed(sp, "wodedmnc");
+        std::wstring sentence = topOf(sp);
+        ok = vn == L"中" && ul == L"双" && sentence == L"我的电脑";
+        if (ok) { gPass++; Out("  [OK] vn → 中、ul → 双、wodedmnc → 我的电脑"); }
+        else { gFail++; Out("  [FAIL] vn=" + U(vn) + " ul=" + U(ul) + " wodedmnc=" + U(sentence)); }
+
+        // 零声母：首字母 + 韵母键，单韵母双写
+        feed(sp, "ad");
+        std::wstring spAi = topOf(sp);
+        feed(sp, "aa");
+        std::wstring spAa = topOf(sp);
+        feed(sp, "ah");
+        std::wstring spAng = topOf(sp);
+        feed(sp, "oz");
+        std::wstring spOu = topOf(sp);
+        feed(sp, "er");
+        std::wstring spEr = topOf(sp);
+        ok = spAi == fullTop("ai") && spAa == L"啊" && spAng == fullTop("ang") &&
+             spOu == fullTop("ou") && spEr == fullTop("er");
+        if (ok) { gPass++; Out("  [OK] 零声母 ad/aa/ah/oz/er → " + U(spAi) + "/" + U(spAa) + "/" + U(spAng) + "/" + U(spOu) + "/" + U(spEr)); }
+        else { gFail++; Out("  [FAIL] 零声母 ad=" + U(spAi) + " aa=" + U(spAa) + " ah=" + U(spAng) + " oz=" + U(spOu) + " er=" + U(spEr)); }
+
+        // 互斥韵母共用按键：y(ing/uai)、x(ia/ua)、n(ong/iong)、l(iang/uang)
+        feed(sp, "my");
+        std::wstring my = topOf(sp);
+        feed(sp, "ky");
+        std::wstring ky = topOf(sp);
+        feed(sp, "hx");
+        std::wstring hx = topOf(sp);
+        feed(sp, "qx");
+        std::wstring qx = topOf(sp);
+        feed(sp, "vn");
+        std::wstring vn2 = topOf(sp);
+        feed(sp, "xn");
+        std::wstring xn = topOf(sp);
+        feed(sp, "gl");
+        std::wstring gl = topOf(sp);
+        feed(sp, "ll");
+        std::wstring ll = topOf(sp);
+        ok = my == fullTop("ming") && ky == L"快" && hx == fullTop("hua") && qx == fullTop("qia") &&
+             vn2 == fullTop("zhong") && xn == fullTop("xiong") && gl == fullTop("guang") && ll == fullTop("liang");
+        if (ok) { gPass++; Out("  [OK] 共用键 my/ky/hx/qx/xn/gl/ll → " + U(my) + "/" + U(ky) + "/" + U(hx) + "/" + U(qx) + "/" + U(xn) + "/" + U(gl) + "/" + U(ll)); }
+        else { gFail++; Out("  [FAIL] 共用键 my=" + U(my) + " ky=" + U(ky) + " hx=" + U(hx) + " qx=" + U(qx) + " xn=" + U(xn) + " gl=" + U(gl) + " ll=" + U(ll)); }
+
+        // ü 相关：v 键在 j/q/x/y 后写作 u，在 n/l 后写作 v
+        feed(sp, "jv");
+        std::wstring jv = topOf(sp);
+        feed(sp, "nv");
+        std::wstring nv = topOf(sp);
+        feed(sp, "xt");
+        std::wstring xt = topOf(sp);
+        feed(sp, "lt");
+        std::wstring lt = topOf(sp);
+        ok = jv == fullTop("ju") && nv == L"女" && xt == fullTop("xue") && lt == fullTop("lve");
+        if (ok) { gPass++; Out("  [OK] ü 韵 jv/nv/xt/lt → " + U(jv) + "/" + U(nv) + "/" + U(xt) + "/" + U(lt)); }
+        else { gFail++; Out("  [FAIL] ü 韵 jv=" + U(jv) + " nv=" + U(nv) + " xt=" + U(xt) + " lt=" + U(lt)); }
+
+        // 双拼下 v 同时是声母 zh：v+字母按双拼，v+数字仍进 V 模式
+        feed(sp, "vi");
+        std::wstring spVi = topOf(sp);
+        feed(sp, "v123");
+        std::wstring spVmode = topOf(sp);
+        ok = spVi == fullTop("zhi") && spVmode == L"一百二十三";
+        if (ok) { gPass++; Out("  [OK] vi → " + U(spVi) + "，v123 → 一百二十三"); }
+        else { gFail++; Out("  [FAIL] vi=" + U(spVi) + " v123=" + U(spVmode)); }
+
+        // 双拼逐字选词：选“你”后保留第二音节按键 hc
+        feed(sp, "nihc");
+        int niIdx = -1;
+        for (int i = 0; i < (int)sp.Candidates().size(); i++)
+            if (sp.Candidates()[i].text == L"你" && sp.Candidates()[i].source == Source::SingleChar) { niIdx = i; break; }
+        Candidate part;
+        bool partDone = niIdx >= 0 ? sp.Commit(niIdx, part) : false;
+        bool previewOk = niIdx >= 0 && !partDone && sp.IsComposing() &&
+                         sp.DisplayBuffer().find(L'你') != std::wstring::npos &&
+                         sp.DisplayBuffer().find(L"hao") != std::wstring::npos;
+        int haoIdx = findCandidate(sp, L"好");
+        Candidate done;
+        bool doneOk = haoIdx >= 0 ? sp.Commit(haoIdx, done) : false;
+        ok = previewOk && doneOk && done.text == L"你好" && !sp.IsComposing();
+        if (ok) { gPass++; Out("  [OK] 逐字选词：nihc 选“你”后保留 hao，再选“好”上屏 你好"); }
+        else { gFail++; Out("  [FAIL] 逐字选词 preview=" + std::to_string(previewOk) + " done=" + U(done.text)); }
+
+        // 双拼音节点选：点选“电”后把剩余全拼 nao 还原成按键 nc
+        feed(sp, "wodedmnc");
+        bool focusOk = sp.FocusSyllable(2);
+        int dianIdx = focusOk ? findCandidate(sp, L"电") : -1;
+        Candidate dianPick;
+        bool dianDone = dianIdx >= 0 ? sp.Commit(dianIdx, dianPick) : false;
+        int naoIdx = findCandidate(sp, L"脑");
+        Candidate naoPick;
+        bool naoDone = naoIdx >= 0 ? sp.Commit(naoIdx, naoPick) : false;
+        ok = focusOk && !dianDone && naoDone && naoPick.text == L"我的电脑";
+        if (ok) { gPass++; Out("  [OK] 音节点选：wodedmnc 选“电”后剩余按键还原为 nc，完成 我的电脑"); }
+        else { gFail++; Out("  [FAIL] 音节点选 focus=" + std::to_string(focusOk) + " dianIdx=" + std::to_string(dianIdx) + " naoIdx=" + std::to_string(naoIdx) + " text=" + U(naoPick.text)); }
+
+        // 退格只删一个按键
+        feed(sp, "nihc");
+        sp.Backspace();
+        ok = sp.IsComposing() && sp.DisplayBuffer() == L"ni'h" && !sp.Candidates().empty();
+        if (ok) { gPass++; Out("  [OK] 退格 nihc → ni'h，候选仍可用"); }
+        else { gFail++; Out("  [FAIL] 退格后显示 " + U(sp.DisplayBuffer())); }
+
+        // 设置读写：shuangpin 字段可保存、可重新读取；非本方案名称回退为全拼
+        std::wstring spCfgPath = std::wstring(tmpDir) + L"mengpin_sp_settings.tsv";
+        spCfg.Save(spCfgPath);
+        ImeSettings reloaded = ImeSettings::Load(spCfgPath);
+        ok = reloaded.shuangpin == "mengpin";
+        if (ok) { gPass++; Out("  [OK] 设置保存并重读后 shuangpin=mengpin"); }
+        else { gFail++; Out("  [FAIL] 设置重读后 shuangpin=" + reloaded.shuangpin); }
+
+        std::wstring badCfgPath = std::wstring(tmpDir) + L"mengpin_sp_bad_settings.tsv";
+        WriteWholeFile(badCfgPath, std::string("shuangpin=unknown\nfuzzy=1\n"));
+        ImeSettings badCfg = ImeSettings::Load(badCfgPath);
+        ok = badCfg.shuangpin.empty();
+        if (ok) { gPass++; Out("  [OK] 未知方案名被忽略，保持全拼"); }
+        else { gFail++; Out("  [FAIL] 非本方案名称未被忽略: " + badCfg.shuangpin); }
+    }
+
     Out("\n== V 模式 ==");
     Check("v123", L"一百二十三", {});
     Check("v123", nullptr, {L"壹佰贰拾叁"}, 3);

@@ -5,20 +5,21 @@
 !include "FileFunc.nsh"
 
 !define APP_NAME "MengPin 萌拼输入法"
-!define APP_VERSION "0.11.1"
+!define APP_VERSION "0.12.1"
 !define APP_PUBLISHER "MengPin contributors"
 !define APP_EXE "MengPin.exe"
+!define TIP_KEY "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\LanguageProfile\0x00000804\{B4E92C77-3A1D-4E58-9F60-7C2D8A5B1E93}"
 
 Name "${APP_NAME}"
 OutFile "..\release\MengPinSetup.exe"
-InstallDir "$LOCALAPPDATA\Programs\MengPin"
+InstallDir "$PROGRAMFILES64\MengPin"
 InstallDirRegKey HKCU "Software\MengPin" "InstallDir"
-RequestExecutionLevel user
+RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "0.11.1.0"
+VIProductVersion "0.12.1.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
@@ -32,9 +33,9 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 MengPin contributors. GPL-3
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装萌拼输入法"
 !define MUI_WELCOMEPAGE_TEXT "萌拼是一款本地运行的拼音输入法，提供六套界面皮肤。$\r$\n$\r$\n安装过程不会上传你的词库或输入记录。"
 !define MUI_LICENSEPAGE_TEXT_TOP "萌拼以 GPL-3.0-only 开源。继续安装前请阅读许可证。"
-!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择萌拼输入法的安装位置。安装文件本身不需要管理员权限，注册系统输入法时会请求一次管理员权限。"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择萌拼输入法的安装位置（默认 C:\Program Files\MengPin）。安装程序启动时会请求一次管理员权限，用于静默注册系统输入法；个人设置与词库会保存在当前用户的 AppData 目录。"
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "萌拼已注册为系统输入法。$\r$\n$\r$\n按 Win+Space 选择「萌拼输入法」，任务栏日期旁会出现输入法指示器；也可以直接点任务栏的输入法图标切换。$\r$\n$\r$\n如果刚才拒绝了管理员权限提示，请双击安装目录下的 tsf\register.cmd 重新注册。$\r$\n$\r$\n安装包附带托盘版设置工具，但与 TSF 输入法只能二选一，日常使用无需启动它。"
+!define MUI_FINISHPAGE_TEXT "萌拼已静默注册为系统输入法。$\r$\n$\r$\n按 Win+Space 选择「萌拼输入法」，任务栏日期旁会出现输入法指示器；也可以直接点任务栏的输入法图标切换。$\r$\n$\r$\n如需开启双拼：打开「萌拼设置」→ 高级 → 双拼输入 → 选择「萌拼双拼」。$\r$\n$\r$\n如果之后输入法列表里找不到萌拼，请双击安装目录下的 tsf\register.cmd 重新注册。"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
@@ -93,8 +94,11 @@ Section "萌拼输入法（必需）" SEC_MAIN
 
     ${IfNot} ${FileExists} "$INSTDIR\src\LocalIME.App\LocalIME.App.csproj"
         SetOutPath "$INSTDIR\tsf"
-        File "..\native\build\MengPinTsf.dll"
+        ; TSF 正在使用时 DLL 会被占用：先写成 .new 再改名，占用时自动安排重启后替换。
+        File "..\native\build\MengPinIcon.dll"
         File "..\native\build\MengPinTsf.ico"
+        File /oname=MengPinTsf.dll.new "..\native\build\MengPinTsf.dll"
+        Rename /REBOOTOK "$INSTDIR\tsf\MengPinTsf.dll.new" "$INSTDIR\tsf\MengPinTsf.dll"
         File /oname=elevate.ps1 "..\installer\tsf-elevate.ps1"
         File /oname=register.ps1 "..\installer\tsf-register.ps1"
         File /oname=unregister.ps1 "..\installer\tsf-unregister.ps1"
@@ -106,24 +110,10 @@ Section "萌拼输入法（必需）" SEC_MAIN
     ${EndIf}
 
     SetOutPath "$INSTDIR"
-    CreateDirectory "$INSTDIR\config"
-    ; 从旧版本目录或旧便携 data 目录迁移个人配置。
-    ${IfNot} ${FileExists} "$INSTDIR\config\settings.tsv"
-        ${If} ${FileExists} "$INSTDIR\1.0.0\config\settings.tsv"
-            CopyFiles "$INSTDIR\1.0.0\config\settings.tsv" "$INSTDIR\config\settings.tsv"
-        ${ElseIf} ${FileExists} "$INSTDIR\data\settings.tsv"
-            CopyFiles "$INSTDIR\data\settings.tsv" "$INSTDIR\config\settings.tsv"
-        ${EndIf}
-    ${EndIf}
-    ${IfNot} ${FileExists} "$INSTDIR\config\user_dict.tsv"
-        ${If} ${FileExists} "$INSTDIR\1.0.0\config\user_dict.tsv"
-            CopyFiles "$INSTDIR\1.0.0\config\user_dict.tsv" "$INSTDIR\config\user_dict.tsv"
-        ${ElseIf} ${FileExists} "$INSTDIR\data\user_dict.tsv"
-            CopyFiles "$INSTDIR\data\user_dict.tsv" "$INSTDIR\config\user_dict.tsv"
-        ${EndIf}
-    ${EndIf}
+    ; 个人配置不再写到安装目录：程序首次运行时会自动放到 %LOCALAPPDATA%\MengPin\config，
+    ; 旧安装目录里的 settings.tsv / user_dict.tsv 也会在首次运行时自动迁移过去。
 
-    ; 已迁移配置后清理旧的 1.0.0 版本目录。
+    ; 清理旧的 1.0.0 版本目录。
     ${If} ${FileExists} "$INSTDIR\1.0.0\MengPin.exe"
         RMDir /r "$INSTDIR\1.0.0"
     ${EndIf}
@@ -157,42 +147,75 @@ Section "萌拼输入法（必需）" SEC_MAIN
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MengPin" "EstimatedSize" 140000
 
     CreateDirectory "$SMPROGRAMS\MengPin 萌拼输入法"
-    CreateShortcut "$SMPROGRAMS\MengPin 萌拼输入法\萌拼设置（可选）.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "托盘版设置工具，与 TSF 输入法二选一" "$INSTDIR"
+    CreateShortcut "$SMPROGRAMS\MengPin 萌拼输入法\萌拼设置.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "萌拼输入法的设置窗口（改皮肤、双拼、词库等）" "$INSTDIR"
     CreateShortcut "$SMPROGRAMS\MengPin 萌拼输入法\重新注册系统输入法.lnk" "$INSTDIR\tsf\register.cmd" "" "$INSTDIR\MengPinTsf.ico" 0 SW_SHOWNORMAL "" "以管理员权限重新注册 TSF"
     CreateShortcut "$SMPROGRAMS\MengPin 萌拼输入法\开源许可与第三方声明.lnk" "$INSTDIR\licenses\THIRD_PARTY_NOTICES.md"
     CreateShortcut "$SMPROGRAMS\MengPin 萌拼输入法\卸载萌拼输入法.lnk" "$INSTDIR\Uninstall.exe"
     SetOutPath "$INSTDIR"
 
-    IfSilent skip_tsf_register
-    MessageBox MB_ICONINFORMATION|MB_OK "接下来会请求一次管理员权限，把萌拼注册为 Windows 系统输入法。$\r$\n$\r$\n请在 UAC 提示中点击「是」，这样才能在任务栏日期旁的输入法列表里看到它。"
-    nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tsf\register.ps1" -Dll "$INSTDIR\tsf\MengPinTsf.dll"'
+    ; 安装程序已以管理员权限运行，这里静默完成 TSF 注册并写入用户输入法列表，不再二次弹 UAC。
+    ; 安装包本身是 32 位进程，注册 64 位 TSF 必须用 64 位 PowerShell（Sysnative）。
+    DetailPrint "正在注册系统输入法（静默）…"
+    ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+        StrCpy $2 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${Else}
+        StrCpy $2 "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+    nsExec::ExecToLog '"$2" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tsf\register.ps1" -Dll "$INSTDIR\tsf\MengPinTsf.dll" -NoUac'
     Pop $0
+    ; 图标从纯资源 DLL 读取（与微软拼音/搜狗一样从可执行资源加载，避免列表显示默认的「简体」图标）。
+    WriteRegStr HKLM "${TIP_KEY}" "IconFile" "$INSTDIR\tsf\MengPinIcon.dll"
+    WriteRegDWORD HKLM "${TIP_KEY}" "IconIndex" 0
+    ; 直接写入输入模式指示相关的 TSF 类别（DLL 被占用无法重新注册时也能生效）。
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{CCF05DD7-4A87-11D7-A6E2-00065B84435C}" "{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" ""
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{13A016DF-560B-46CD-947A-4C3AF1E0E35D}" "{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" ""
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{25504FB4-7BAB-4BC1-9C69-CF81890F0EF5}" "{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" ""
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Item\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" "{CCF05DD7-4A87-11D7-A6E2-00065B84435C}" ""
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Item\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" "{13A016DF-560B-46CD-947A-4C3AF1E0E35D}" ""
+    WriteRegStr HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Item\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}" "{25504FB4-7BAB-4BC1-9C69-CF81890F0EF5}" ""
     ${If} $0 != "0"
         DetailPrint "TSF 注册未完成（退出码 $0）。安装完成后可运行 tsf\register.cmd 重试。"
+    ${Else}
+        DetailPrint "萌拼输入法已加入系统输入法列表。"
     ${EndIf}
-skip_tsf_register:
 SectionEnd
 
 Section "创建桌面快捷方式" SEC_DESKTOP
     SetShellVarContext current
-    CreateShortcut "$DESKTOP\萌拼设置（可选）.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "托盘版设置工具，与 TSF 输入法二选一" "$INSTDIR"
+    Delete "$DESKTOP\萌拼设置（可选）.lnk"
+    Delete "$SMPROGRAMS\MengPin 萌拼输入法\萌拼设置（可选）.lnk"
+    CreateShortcut "$DESKTOP\萌拼设置.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0 SW_SHOWNORMAL "" "萌拼输入法的设置窗口（改皮肤、双拼、词库等）" "$INSTDIR"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "安装原生 TSF 输入法、词库、六套皮肤、卸载程序，并注册到 Windows 输入法列表。"
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "在桌面创建托盘版设置工具的快捷方式（可选）。"
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "在桌面创建「萌拼设置」快捷方式。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
     SetShellVarContext current
-    IfSilent skip_tsf_unregister
-    nsExec::ExecToLog '"$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tsf\unregister.ps1" -Dll "$INSTDIR\tsf\MengPinTsf.dll"'
+    ; 卸载程序同样以管理员权限运行，静默注销 TSF（32 位安装包需用 64 位 PowerShell）。
+    ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+        StrCpy $2 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${Else}
+        StrCpy $2 "$WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+    nsExec::ExecToLog '"$2" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\tsf\unregister.ps1" -Dll "$INSTDIR\tsf\MengPinTsf.dll" -NoUac'
     Pop $0
-skip_tsf_unregister:
     nsExec::ExecToLog 'taskkill /IM "MengPin.exe" /F'
     Sleep 500
 
+    ; 清理安装时直接写入的 TSF 类别键
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{CCF05DD7-4A87-11D7-A6E2-00065B84435C}"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{13A016DF-560B-46CD-947A-4C3AF1E0E35D}"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category\{25504FB4-7BAB-4BC1-9C69-CF81890F0EF5}"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Item\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category\Category"
+    DeleteRegKey HKLM "SOFTWARE\Microsoft\CTF\TIP\{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}\Category"
+
     Delete "$INSTDIR\tsf\MengPinTsf.dll"
+    Delete "$INSTDIR\tsf\MengPinTsf.dll.new"
+    Delete "$INSTDIR\tsf\MengPinIcon.dll"
     Delete "$INSTDIR\tsf\MengPinTsf.ico"
     Delete "$INSTDIR\tsf\elevate.ps1"
     Delete "$INSTDIR\tsf\register.ps1"
@@ -207,8 +230,10 @@ skip_tsf_unregister:
     Delete "$INSTDIR\data\ime.log"
     Delete "$INSTDIR\Uninstall.exe"
     Delete "$DESKTOP\萌拼输入法.lnk"
+    Delete "$DESKTOP\萌拼设置.lnk"
     Delete "$DESKTOP\萌拼设置（可选）.lnk"
     Delete "$SMPROGRAMS\MengPin 萌拼输入法\萌拼输入法.lnk"
+    Delete "$SMPROGRAMS\MengPin 萌拼输入法\萌拼设置.lnk"
     Delete "$SMPROGRAMS\MengPin 萌拼输入法\萌拼设置（可选）.lnk"
     Delete "$SMPROGRAMS\MengPin 萌拼输入法\重新注册系统输入法.lnk"
     Delete "$SMPROGRAMS\MengPin 萌拼输入法\开源许可与第三方声明.lnk"
@@ -219,6 +244,17 @@ skip_tsf_unregister:
     DeleteRegKey HKCU "Software\MengPin"
 
     ${If} $RemoveConfig == ${BST_CHECKED}
+        ; 个人配置位于当前用户的 %LOCALAPPDATA%\MengPin\config；同时兼容旧版本目录。
+        Delete "$LOCALAPPDATA\MengPin\config\settings.tsv"
+        Delete "$LOCALAPPDATA\MengPin\config\user_dict.tsv"
+        Delete "$LOCALAPPDATA\MengPin\config\ime.log"
+        Delete "$LOCALAPPDATA\MengPin\config\caret_anchor.tsv"
+        RMDir "$LOCALAPPDATA\MengPin\config"
+        RMDir "$LOCALAPPDATA\MengPin"
+        Delete "$LOCALAPPDATA\Programs\MengPin\config\settings.tsv"
+        Delete "$LOCALAPPDATA\Programs\MengPin\config\user_dict.tsv"
+        Delete "$LOCALAPPDATA\Programs\MengPin\config\ime.log"
+        RMDir "$LOCALAPPDATA\Programs\MengPin\config"
         Delete "$INSTDIR\config\settings.tsv"
         Delete "$INSTDIR\config\user_dict.tsv"
         Delete "$INSTDIR\config\ime.log"

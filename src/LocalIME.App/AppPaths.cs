@@ -46,28 +46,59 @@ internal static class AppPaths
             }
 
             var parent = Directory.GetParent(dataDir);
-            if (parent == null) return dataDir;
-            string config = Path.Combine(parent.FullName, "config");
-            Directory.CreateDirectory(config);
-            foreach (string name in new[] { "settings.tsv", "user_dict.tsv" })
+            string installDir = parent?.FullName ?? dataDir;
+            string installCfg = Path.Combine(installDir, "config");
+            if (IsDirWritable(installCfg))
             {
-                string target = Path.Combine(config, name);
-                if (File.Exists(target)) continue;
-                foreach (string source in new[]
+                MigrateConfig(installCfg, new[]
                 {
-                    Path.Combine(parent.FullName, "1.0.0", "config", name),
-                    Path.Combine(dataDir, name),
-                })
-                {
-                    if (!File.Exists(source)) continue;
-                    File.Copy(source, target, false);
-                    break;
-                }
+                    Path.Combine(installDir, "1.0.0", "config"),
+                    dataDir,
+                });
+                return installCfg;
             }
-            return config;
+
+            // 安装到 Program Files 等只读目录：个人配置放到当前用户的 LocalAppData。
+            string local = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? "";
+            if (string.IsNullOrEmpty(local)) return installCfg;
+            string perUser = Path.Combine(local, "MengPin", "config");
+            Directory.CreateDirectory(perUser);
+            MigrateConfig(perUser, new[]
+            {
+                installCfg,
+                Path.Combine(local, "Programs", "MengPin", "config"),
+            });
+            return perUser;
         }
         catch { }
         return dataDir;
+    }
+
+    private static bool IsDirWritable(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string probe = Path.Combine(dir, ".write_test_" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(probe, "1");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void MigrateConfig(string targetDir, IEnumerable<string> sources)
+    {
+        foreach (string name in new[] { "settings.tsv", "user_dict.tsv" })
+        {
+            string target = Path.Combine(targetDir, name);
+            if (File.Exists(target)) continue;
+            foreach (string src in sources)
+            {
+                string sp = Path.Combine(src, name);
+                if (File.Exists(sp)) { File.Copy(sp, target, false); break; }
+            }
+        }
     }
 
     public static string FindComponentsDir()

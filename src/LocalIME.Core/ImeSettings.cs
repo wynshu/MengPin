@@ -33,6 +33,7 @@ public sealed class ImeSettings
     public bool CtrlDotPunct { get; set; } = true;       // Ctrl+句号 切换中英标点
     public bool Segment { get; set; } = true;            // 动态组词
     public bool Assoc { get; set; } = true;              // 词语联想
+    public string Shuangpin { get; set; } = "";          // 双拼方案："" 全拼、mengpin 萌拼双拼（原生 TSF 版生效）
 
     public static ImeSettings Load(string path)
     {
@@ -68,6 +69,7 @@ public sealed class ImeSettings
                     case "ctrldot": s.CtrlDotPunct = val; break;
                     case "punctpair": s.PunctPair = val; break;
                     case "followcaret": s.FollowCaret = val; break;
+                    case "shuangpin": s.Shuangpin = NormalizeShuangpin(rawVal); break;
                     case "skin":
                         if (int.TryParse(rawVal, out int skin)) s.SkinId = Math.Clamp(skin, 0, 5);
                         break;
@@ -105,6 +107,20 @@ public sealed class ImeSettings
         FollowCaret = d.FollowCaret;
         CandidateCount = d.CandidateCount;
         SkinId = d.SkinId;
+        Shuangpin = d.Shuangpin;
+    }
+
+    private static string NormalizeShuangpin(string raw)
+    {
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "mengpin":
+            case "mp":
+            case "meng":
+                return "mengpin";
+            default:
+                return "";
+        }
     }
 
     public void Save(string path)
@@ -130,6 +146,7 @@ public sealed class ImeSettings
             sb.AppendLine($"ctrldot={(CtrlDotPunct ? 1 : 0)}");
             sb.AppendLine($"punctpair={(PunctPair ? 1 : 0)}");
             sb.AppendLine($"followcaret={(FollowCaret ? 1 : 0)}");
+            sb.AppendLine($"shuangpin={(string.IsNullOrEmpty(Shuangpin) ? "off" : Shuangpin)}");
             sb.AppendLine($"skin={Math.Clamp(SkinId, 0, 5)}");
             sb.AppendLine($"count={Math.Clamp(CandidateCount, MinCandidates, MaxCandidates)}");
             File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));

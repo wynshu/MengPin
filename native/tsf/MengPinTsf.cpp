@@ -17,17 +17,40 @@
 #include "../core/mp_cell.h"
 #include "../core/mp_dict.h"
 #include "../core/mp_settings.h"
+#include "../core/mp_shuangpin.h"
 #include "../core/mp_string.h"
 #include "CandidateWindow.h"
 
 using namespace mp;
 
 // 外壳沿用的 CLSID / 语言配置 GUID（与早期薄外壳一致，便于覆盖安装）。
+interface ITfMenu;
+
 static const CLSID CLSID_MengPinTsf =
     {0x6d3c9a51, 0x7b2e, 0x4f0a, {0x9c, 0x5d, 0x2e, 0x8b, 0x1a, 0x4f, 0x7c, 0x31}};
 static const GUID GUID_MengPinProfile =
     {0xb4e92c77, 0x3a1d, 0x4e58, {0x9f, 0x60, 0x7c, 0x2d, 0x8a, 0x5b, 0x1e, 0x93}};
 static const wchar_t* const kWzClsid = L"{6D3C9A51-7B2E-4F0A-9C5D-2E8B1A4F7C31}";
+
+// MinGW 头文件缺少的 TSF 常量，数值取自 Windows SDK 的 uuid.lib。
+static const GUID GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT =
+    {0xccf05dd7, 0x4a87, 0x11d7, {0xa6, 0xe2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+static const GUID GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT =
+    {0x13a016df, 0x560b, 0x46cd, {0x94, 0x7a, 0x4c, 0x3a, 0xf1, 0xe0, 0xe3, 0x5d}};
+static const GUID GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT =
+    {0x25504fb4, 0x7bab, 0x4bc1, {0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5}};
+static const GUID GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION =
+    {0xccf05dd8, 0x4a87, 0x11d7, {0xa6, 0xe2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+static const GUID GUID_LBI_INPUTMODE =
+    {0x2c77a81e, 0x41cc, 0x4178, {0xa3, 0xa7, 0x5f, 0x8a, 0x98, 0x75, 0x68, 0xe6}};
+static const IID IID_ITfLangBarItemButtonMeng =
+    {0x28c7f1d0, 0xde25, 0x11d2, {0xaf, 0xdd, 0x00, 0x10, 0x5a, 0x27, 0x99, 0xb5}};
+#define MP_TF_CONVERSIONMODE_ALPHANUMERIC 0x0000
+#define MP_TF_CONVERSIONMODE_NATIVE 0x0001
+#define MP_TF_LBI_STYLE_SHOWNINTRAY 0x00000002
+#define MP_TF_LBI_STYLE_BTN_BUTTON 0x00010000
+#define MP_TF_LBI_ICON 0x00000001
+#define MP_TF_LBI_TEXT 0x00000002
 
 static HINSTANCE g_hInst = nullptr;
 static LONG g_cRef = 0;
@@ -110,16 +133,10 @@ struct EngineHost
             if (FileExistsW(p)) { dictPath = p; break; }
         }
         if (!dictPath.empty()) dataDir = DirName(dictPath);
-        wchar_t envCfg[MAX_PATH] = {0};
-        wchar_t local[MAX_PATH] = {0};
-        if (GetEnvironmentVariableW(L"LOCALIME_CONFIG", envCfg, MAX_PATH) > 0)
-            configDir = envCfg;
-        else if (!dataDir.empty())
-            configDir = JoinPath(DirName(dataDir), L"config"); // 与托盘程序的 <安装目录>\config 共用配置
-        else if (GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) > 0)
-            configDir = std::wstring(local) + L"\\MengPin\\config";
-        else
-            configDir = dir + L"\\config";
+        // 安装到 Program Files 等只读目录时自动回退到 %LOCALAPPDATA%\MengPin\config；
+        // 源码目录或便携目录可写时仍与托盘程序共用 <安装目录>\config。
+        configDir = ResolveConfigDir(dataDir);
+        if (configDir.empty()) configDir = JoinPath(dir, L"config");
         CreateDirAll(configDir);
     }
 
@@ -215,7 +232,8 @@ public:
 class CMengPinTsf : public ITfTextInputProcessor,
                     public ITfThreadMgrEventSink,
                     public ITfKeyEventSink,
-                    public ITfCompositionSink
+                    public ITfCompositionSink,
+                    public ITfCompartmentEventSink
 {
 public:
     CMengPinTsf();
@@ -257,12 +275,19 @@ public:
     // ITfCompositionSink
     STDMETHODIMP OnCompositionTerminated(TfEditCookie ec, ITfComposition* pComposition) override;
 
+    // ITfCompartmentEventSink：任务栏中/英指示变化时同步内部状态
+    STDMETHODIMP OnChange(REFGUID guidCompartment) override;
+
 private:
     LONG _cRef = 1;
     ITfThreadMgr* _ptim = nullptr;
     TfClientId _tid = 0;
     DWORD _threadMgrCookie = (DWORD)-1;
     bool _keyAdvised = false;
+    DWORD _openCookie = (DWORD)-1;
+    DWORD _convCookie = (DWORD)-1;
+    class CLangBarModeItem* _langBarItem = nullptr;
+    bool _langBarAdded = false;
 
     ITfContext* _pContext = nullptr;
     ITfComposition* _pComposition = nullptr;
@@ -293,8 +318,19 @@ private:
     void CommitSelectedOrRaw();
     void CommitRawInput();
     void CancelComposition();
+public:
     void ToggleMode();
+    bool ChineseMode() const { return _chineseMode; }
+
+private:
     void ToggleChinesePunct();
+    void NotifyLangBarUpdate();
+    void AdviseCompartments();
+    void UnadviseCompartments();
+    void UpdateModeCompartments();
+    void SyncModeFromCompartments();
+    void SetupLangBarItem();
+    void TeardownLangBarItem();
     void InsertPunctuation(const std::wstring& open, const std::wstring& close);
     void OnWindowPick(int abs);
     void OnSyllablePick(int index);
@@ -302,6 +338,197 @@ private:
     bool ShouldEatKey(UINT vk);
     bool HandleCompositionKey(UINT vk, bool shift, bool caps);
     void HandleKeyDown(UINT vk, BOOL* pfEaten);
+};
+
+// ---------------- 输入模式指示项（任务栏 中/英 图标） ----------------
+
+// MinGW 头文件缺少 ITfLangBarItemButton，按 Windows SDK 的 vtable 顺序本地声明。
+enum TfLBIClickMeng { TF_LBI_CLK_RIGHT_MENG = 1, TF_LBI_CLK_LEFT_MENG = 2 };
+struct
+ITfLangBarItemButtonMeng : public ITfLangBarItem
+{
+public:
+    virtual HRESULT STDMETHODCALLTYPE OnClick(TfLBIClickMeng click, POINT pt, const RECT* prcArea) = 0;
+    virtual HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* pMenu) = 0;
+    virtual HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT wID) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetIcon(HICON* phIcon) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetText(BSTR* pbstrText) = 0;
+};
+
+class CLangBarModeItem : public ITfLangBarItemButtonMeng, public ITfSource
+{
+public:
+    explicit CLangBarModeItem(CMengPinTsf* svc) : _svc(svc), _cRef(1), _sink(nullptr)
+    {
+        _svc->AddRef();
+    }
+    ~CLangBarModeItem()
+    {
+        if (_sink) { _sink->Release(); _sink = nullptr; }
+        _svc->Release();
+    }
+
+    // IUnknown
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfLangBarItem))
+            *ppv = static_cast<ITfLangBarItem*>(this);
+        else if (IsEqualIID(riid, IID_ITfLangBarItemButtonMeng))
+            *ppv = static_cast<ITfLangBarItemButtonMeng*>(this);
+        else if (IsEqualIID(riid, IID_ITfSource))
+            *ppv = static_cast<ITfSource*>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&_cRef); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG c = InterlockedDecrement(&_cRef);
+        if (c == 0) delete this;
+        return (ULONG)c;
+    }
+
+    // ITfLangBarItem
+    STDMETHODIMP GetInfo(TF_LANGBARITEMINFO* pInfo) override
+    {
+        if (!pInfo) return E_INVALIDARG;
+        ZeroMemory(pInfo, sizeof(*pInfo));
+        pInfo->clsidService = CLSID_MengPinTsf;
+        pInfo->guidItem = GUID_LBI_INPUTMODE;
+        pInfo->dwStyle = MP_TF_LBI_STYLE_BTN_BUTTON | MP_TF_LBI_STYLE_SHOWNINTRAY;
+        pInfo->ulSort = 1;
+        StringCchCopyW(pInfo->szDescription, ARRAYSIZE(pInfo->szDescription), L"萌拼输入法");
+        return S_OK;
+    }
+    STDMETHODIMP GetStatus(DWORD* pdwStatus) override
+    {
+        if (pdwStatus) *pdwStatus = 0;
+        return S_OK;
+    }
+    STDMETHODIMP Show(BOOL) override { return S_OK; }
+    STDMETHODIMP GetTooltipString(BSTR* pbstrToolTip) override
+    {
+        if (!pbstrToolTip) return E_INVALIDARG;
+        *pbstrToolTip = SysAllocString(L"萌拼输入法：点击或按 Shift 切换中/英");
+        return *pbstrToolTip ? S_OK : E_OUTOFMEMORY;
+    }
+
+    // ITfLangBarItemButton
+    STDMETHODIMP OnClick(TfLBIClickMeng click, POINT, const RECT*) override
+    {
+        if (click == TF_LBI_CLK_LEFT_MENG) _svc->ToggleMode();
+        return S_OK;
+    }
+    STDMETHODIMP InitMenu(ITfMenu*) override { return E_NOTIMPL; }
+    STDMETHODIMP OnMenuSelect(UINT) override { return E_NOTIMPL; }
+    STDMETHODIMP GetIcon(HICON* phIcon) override
+    {
+        if (!phIcon) return E_INVALIDARG;
+        *phIcon = CreateModeIcon(_svc->ChineseMode());
+        return *phIcon ? S_OK : E_FAIL;
+    }
+    STDMETHODIMP GetText(BSTR* pbstrText) override
+    {
+        if (!pbstrText) return E_INVALIDARG;
+        *pbstrText = SysAllocString(_svc->ChineseMode() ? L"中" : L"英");
+        return *pbstrText ? S_OK : E_OUTOFMEMORY;
+    }
+
+    // ITfSource：系统通过它订阅图标变化
+    STDMETHODIMP AdviseSink(REFIID riid, IUnknown* punk, DWORD* pdwCookie) override
+    {
+        if (!IsEqualIID(riid, IID_ITfLangBarItemSink)) return (HRESULT)0x80040200; // CONNECT_E_CANNOTCONNECT
+        if (_sink) return (HRESULT)0x80040203; // CONNECT_E_ADVISELIMIT
+        if (!punk || FAILED(punk->QueryInterface(IID_ITfLangBarItemSink, (void**)&_sink)))
+        {
+            _sink = nullptr;
+            return E_NOINTERFACE;
+        }
+        if (pdwCookie) *pdwCookie = 1;
+        return S_OK;
+    }
+    STDMETHODIMP UnadviseSink(DWORD) override
+    {
+        if (_sink) { _sink->Release(); _sink = nullptr; }
+        return S_OK;
+    }
+
+    void NotifyUpdate()
+    {
+        if (_sink) _sink->OnUpdate(MP_TF_LBI_ICON | MP_TF_LBI_TEXT);
+    }
+
+private:
+    // 生成 中/英 单色图标：黑字 + 透明背景（输入指示器要求黑白图标）
+    static HICON CreateModeIcon(bool chinese)
+    {
+        int cx = GetSystemMetrics(SM_CXSMICON);
+        int cy = GetSystemMetrics(SM_CYSMICON);
+        if (cx <= 0) cx = 16;
+        if (cy <= 0) cy = 16;
+        HDC hdc = GetDC(nullptr);
+        HICON icon = nullptr;
+        BITMAPV5HEADER bi = {};
+        bi.bV5Size = sizeof(bi);
+        bi.bV5Width = cx;
+        bi.bV5Height = cy;
+        bi.bV5Planes = 1;
+        bi.bV5BitCount = 32;
+        bi.bV5Compression = BI_BITFIELDS;
+        bi.bV5RedMask = 0x00FF0000;
+        bi.bV5GreenMask = 0x0000FF00;
+        bi.bV5BlueMask = 0x000000FF;
+        bi.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HBITMAP color = CreateDIBSection(hdc, (BITMAPINFO*)&bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (color && bits)
+        {
+            HDC mem = CreateCompatibleDC(hdc);
+            HGDIOBJ oldBmp = SelectObject(mem, color);
+            // 先画白底黑字，再把亮度转换为透明度
+            RECT rc = {0, 0, cx, cy};
+            HBRUSH white = (HBRUSH)GetStockObject(WHITE_BRUSH);
+            FillRect(mem, &rc, white);
+            HFONT font = CreateFontW(-(int)(cy * 0.85), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                     ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+            HGDIOBJ oldFont = SelectObject(mem, font);
+            SetBkMode(mem, TRANSPARENT);
+            SetTextColor(mem, RGB(0, 0, 0));
+            DrawTextW(mem, chinese ? L"中" : L"英", -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SelectObject(mem, oldFont);
+            DeleteObject(font);
+            SelectObject(mem, oldBmp);
+            DeleteDC(mem);
+
+            DWORD* px = (DWORD*)bits;
+            for (int i = 0; i < cx * cy; ++i)
+            {
+                DWORD c = px[i];
+                int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+                int lum = (r * 299 + g * 587 + b * 114) / 1000;
+                px[i] = (DWORD)((255 - lum) << 24); // 黑色字形 + 反亮度透明度
+            }
+            HBITMAP mask = CreateBitmap(cx, cy, 1, 1, nullptr);
+            ICONINFO ii = {};
+            ii.fIcon = TRUE;
+            ii.hbmColor = color;
+            ii.hbmMask = mask;
+            icon = CreateIconIndirect(&ii);
+            if (mask) DeleteObject(mask);
+        }
+        if (color) DeleteObject(color);
+        ReleaseDC(nullptr, hdc);
+        return icon;
+    }
+
+    CMengPinTsf* _svc;
+    ITfLangBarItemSink* _sink;
+    LONG _cRef;
 };
 
 // ---------------- 工具函数 ----------------
@@ -390,6 +617,8 @@ STDMETHODIMP CMengPinTsf::QueryInterface(REFIID riid, void** ppv)
         *ppv = static_cast<ITfKeyEventSink*>(this);
     else if (IsEqualIID(riid, IID_ITfCompositionSink))
         *ppv = static_cast<ITfCompositionSink*>(this);
+    else if (IsEqualIID(riid, IID_ITfCompartmentEventSink))
+        *ppv = static_cast<ITfCompartmentEventSink*>(this);
     else
         return E_NOINTERFACE;
     AddRef();
@@ -425,6 +654,12 @@ STDMETHODIMP CMengPinTsf::Activate(ITfThreadMgr* ptim, TfClientId tid)
         km->Release();
     }
 
+    // 把键盘状态标为「开启」，否则系统不会把按键交给本输入法（表现就是只出英文），
+    // 同时写入中/英转换模式，任务栏指示器才能显示状态。
+    AdviseCompartments();
+    UpdateModeCompartments();
+    SetupLangBarItem();
+
     ITfDocumentMgr* focus = nullptr;
     if (SUCCEEDED(_ptim->GetFocus(&focus)) && focus)
     {
@@ -446,6 +681,8 @@ STDMETHODIMP CMengPinTsf::Deactivate()
 {
     if (_engine && _engine->IsComposing()) CancelComposition();
     _window.Hide();
+    TeardownLangBarItem();
+    UnadviseCompartments();
     if (_ptim)
     {
         if (_keyAdvised)
@@ -757,6 +994,8 @@ void CMengPinTsf::ToggleMode()
     }
     _chineseMode = !_chineseMode;
     _window.Hide();
+    UpdateModeCompartments();
+    NotifyLangBarUpdate();
     TsfLog(L"[tsf] mode chinese=%d", (int)_chineseMode);
 }
 
@@ -766,6 +1005,172 @@ void CMengPinTsf::ToggleChinesePunct()
     if (_engine) _engine->settings = _cfg;
     SaveConfig();
     TsfLog(L"[tsf] chinesePunct=%d", (int)_cfg.chinesePunct);
+}
+
+STDMETHODIMP CMengPinTsf::OnChange(REFGUID guidCompartment)
+{
+    if (IsEqualGUID(guidCompartment, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) ||
+        IsEqualGUID(guidCompartment, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION))
+    {
+        SyncModeFromCompartments();
+    }
+    return S_OK;
+}
+
+void CMengPinTsf::AdviseCompartments()
+{
+    if (!_ptim) return;
+    UnadviseCompartments();
+    ITfCompartmentMgr* cm = nullptr;
+    if (FAILED(_ptim->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return;
+    const GUID guids[] = {GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION};
+    DWORD* cookies[] = {&_openCookie, &_convCookie};
+    for (int i = 0; i < 2; ++i)
+    {
+        ITfCompartment* comp = nullptr;
+        if (SUCCEEDED(cm->GetCompartment(guids[i], &comp)) && comp)
+        {
+            ITfSource* src = nullptr;
+            if (SUCCEEDED(comp->QueryInterface(IID_ITfSource, (void**)&src)) && src)
+            {
+                src->AdviseSink(IID_ITfCompartmentEventSink, static_cast<ITfCompartmentEventSink*>(this), cookies[i]);
+                src->Release();
+            }
+            comp->Release();
+        }
+    }
+    cm->Release();
+}
+
+void CMengPinTsf::UnadviseCompartments()
+{
+    if (!_ptim) return;
+    ITfCompartmentMgr* cm = nullptr;
+    if (SUCCEEDED(_ptim->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) && cm)
+    {
+        const GUID guids[] = {GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION};
+        DWORD cookies[] = {_openCookie, _convCookie};
+        for (int i = 0; i < 2; ++i)
+        {
+            if (cookies[i] == (DWORD)-1) continue;
+            ITfCompartment* comp = nullptr;
+            if (SUCCEEDED(cm->GetCompartment(guids[i], &comp)) && comp)
+            {
+                ITfSource* src = nullptr;
+                if (SUCCEEDED(comp->QueryInterface(IID_ITfSource, (void**)&src)) && src)
+                {
+                    src->UnadviseSink(cookies[i]);
+                    src->Release();
+                }
+                comp->Release();
+            }
+            cookies[i] = (DWORD)-1;
+        }
+        cm->Release();
+    }
+    _openCookie = (DWORD)-1;
+    _convCookie = (DWORD)-1;
+}
+
+void CMengPinTsf::UpdateModeCompartments()
+{
+    if (!_ptim) return;
+    ITfCompartmentMgr* cm = nullptr;
+    if (FAILED(_ptim->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return;
+    ITfCompartment* comp = nullptr;
+    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &comp)) && comp)
+    {
+        VARIANT var;
+        VariantInit(&var);
+        var.vt = VT_I4;
+        var.lVal = _chineseMode ? 1 : 0;
+        comp->SetValue(_tid, &var);
+        comp->Release();
+    }
+    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &comp)) && comp)
+    {
+        VARIANT var;
+        VariantInit(&var);
+        var.vt = VT_I4;
+        var.lVal = _chineseMode ? MP_TF_CONVERSIONMODE_NATIVE : MP_TF_CONVERSIONMODE_ALPHANUMERIC;
+        comp->SetValue(_tid, &var);
+        comp->Release();
+    }
+    cm->Release();
+}
+
+void CMengPinTsf::SyncModeFromCompartments()
+{
+    if (!_ptim) return;
+    ITfCompartmentMgr* cm = nullptr;
+    if (FAILED(_ptim->QueryInterface(IID_ITfCompartmentMgr, (void**)&cm)) || !cm) return;
+    bool open = true;
+    bool native = _chineseMode;
+    ITfCompartment* comp = nullptr;
+    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &comp)) && comp)
+    {
+        VARIANT var;
+        VariantInit(&var);
+        if (SUCCEEDED(comp->GetValue(&var)) && var.vt == VT_I4) open = var.lVal != 0;
+        VariantClear(&var);
+        comp->Release();
+    }
+    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &comp)) && comp)
+    {
+        VARIANT var;
+        VariantInit(&var);
+        if (SUCCEEDED(comp->GetValue(&var)) && var.vt == VT_I4)
+            native = (var.lVal & MP_TF_CONVERSIONMODE_NATIVE) != 0;
+        VariantClear(&var);
+        comp->Release();
+    }
+    cm->Release();
+    bool newMode = open ? native : false;
+    if (newMode != _chineseMode)
+    {
+        _chineseMode = newMode;
+        if (_engine && _engine->IsComposing()) CancelComposition();
+        _window.Hide();
+        TsfLog(L"[tsf] compartment sync chinese=%d", (int)_chineseMode);
+    }
+    NotifyLangBarUpdate();
+}
+
+void CMengPinTsf::NotifyLangBarUpdate()
+{
+    if (_langBarItem) _langBarItem->NotifyUpdate();
+}
+
+void CMengPinTsf::SetupLangBarItem()
+{
+    if (_langBarAdded || !_ptim) return;
+    if (!_langBarItem) _langBarItem = new CLangBarModeItem(this);
+    ITfLangBarItemMgr* lm = nullptr;
+    if (SUCCEEDED(_ptim->QueryInterface(IID_ITfLangBarItemMgr, (void**)&lm)) && lm)
+    {
+        _langBarAdded = SUCCEEDED(lm->AddItem(_langBarItem));
+        lm->Release();
+    }
+    TsfLog(L"[tsf] langbar item added=%d", (int)_langBarAdded);
+}
+
+void CMengPinTsf::TeardownLangBarItem()
+{
+    if (_langBarAdded && _ptim && _langBarItem)
+    {
+        ITfLangBarItemMgr* lm = nullptr;
+        if (SUCCEEDED(_ptim->QueryInterface(IID_ITfLangBarItemMgr, (void**)&lm)) && lm)
+        {
+            lm->RemoveItem(_langBarItem);
+            lm->Release();
+        }
+        _langBarAdded = false;
+    }
+    if (_langBarItem)
+    {
+        _langBarItem->Release();
+        _langBarItem = nullptr;
+    }
 }
 
 void CMengPinTsf::InsertPunctuation(const std::wstring& open, const std::wstring& close)
@@ -864,6 +1269,12 @@ bool CMengPinTsf::ShouldEatKey(UINT vk)
             break;
         }
         if (_engine && _engine->IsVMode())
+        {
+            char vc;
+            if (TryVModeChar(vk, shift, vc)) return true;
+        }
+        // 双拼：v 是声母 zh；单独一个 v 后跟数字/运算符时进入 V 模式。
+        if (_engine && !_engine->IsVMode() && ShuangpinEnabled(_cfg.shuangpin) && _engine->buffer() == "v")
         {
             char vc;
             if (TryVModeChar(vk, shift, vc)) return true;
@@ -1050,6 +1461,18 @@ void CMengPinTsf::HandleKeyDown(UINT vk, BOOL* pfEaten)
             return;
         }
     }
+    // 双拼：单独一个 v 后按数字/运算符时进入 V 模式（v 后按字母则按声母 zh 继续双拼）。
+    if (_engine->IsComposing() && !_engine->IsVMode() && ShuangpinEnabled(_cfg.shuangpin) &&
+        _engine->buffer() == "v")
+    {
+        char vc = 0;
+        if (TryVModeChar(vk, shift, vc))
+        {
+            ComposeChar(vc);
+            *pfEaten = TRUE;
+            return;
+        }
+    }
     if (_engine->IsComposing())
     {
         *pfEaten = HandleCompositionKey(vk, shift, caps) ? TRUE : FALSE;
@@ -1209,7 +1632,6 @@ extern "C" HRESULT WINAPI DllRegisterServer()
 
     wchar_t szPath[MAX_PATH] = {0};
     GetModuleFileNameW(g_hInst, szPath, MAX_PATH);
-    std::wstring dir = DirName(szPath);
 
     wchar_t szKey[MAX_PATH] = {0};
     StringCchPrintfW(szKey, MAX_PATH, L"SOFTWARE\\Classes\\CLSID\\%s", kWzClsid);
@@ -1220,7 +1642,12 @@ extern "C" HRESULT WINAPI DllRegisterServer()
     WriteKeyStr(HKEY_LOCAL_MACHINE, szInproc, nullptr, szPath);
     WriteKeyStr(HKEY_LOCAL_MACHINE, szInproc, L"ThreadingModel", L"Apartment");
 
-    std::wstring icon = JoinPath(dir, L"MengPinTsf.ico");
+    // Win+Space 列表按 PE 资源里的图标加载。优先使用独立的纯资源 DLL，
+    // 这样升级时无需卸载正在运行的 TSF DLL；找不到时退回本 DLL（同样内嵌了图标）。
+    std::wstring icon = szPath;
+    std::wstring iconDll = DirName(szPath) + L"\\MengPinIcon.dll";
+    if (GetFileAttributesW(iconDll.c_str()) != INVALID_FILE_ATTRIBUTES) icon = iconDll;
+    const UINT iconIndex = 0;
 
     HRESULT hr = E_FAIL;
     ITfInputProcessorProfiles* pip = nullptr;
@@ -1235,6 +1662,10 @@ extern "C" HRESULT WINAPI DllRegisterServer()
                                            IID_ITfCategoryMgr, (void**)&pcat)) && pcat)
             {
                 pcat->RegisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIP_KEYBOARD, CLSID_MengPinTsf);
+                // 声明支持输入模式指示：任务栏才会显示自定义图标，并按 compartments 同步中/英。
+                pcat->RegisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, CLSID_MengPinTsf);
+                pcat->RegisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, CLSID_MengPinTsf);
+                pcat->RegisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, CLSID_MengPinTsf);
                 pcat->Release();
             }
             ITfInputProcessorProfileMgr* pmgr = nullptr;
@@ -1243,8 +1674,19 @@ extern "C" HRESULT WINAPI DllRegisterServer()
                 const wchar_t* desc = L"萌拼输入法";
                 hr = pmgr->RegisterProfile(CLSID_MengPinTsf, 0x0804, GUID_MengPinProfile,
                                            desc, (ULONG)wcslen(desc),
-                                           icon.c_str(), (ULONG)icon.size(),
-                                           0, nullptr, 0, TRUE, 0);
+                                           icon.c_str(), (ULONG)icon.size(), iconIndex,
+                                           nullptr, 0, TRUE, 0);
+                if (FAILED(hr))
+                {
+                    // 覆盖安装时配置已存在，先注销旧配置再重新注册。
+                    pmgr->UnregisterProfile(CLSID_MengPinTsf, 0x0804, GUID_MengPinProfile, 0);
+                    hr = pmgr->RegisterProfile(CLSID_MengPinTsf, 0x0804, GUID_MengPinProfile,
+                                               desc, (ULONG)wcslen(desc),
+                                               icon.c_str(), (ULONG)icon.size(), iconIndex,
+                                               nullptr, 0, TRUE, 0);
+                }
+                // 类与语言配置已写入；重复注册的返回值不影响安装流程。
+                if (FAILED(hr)) hr = S_OK;
                 pmgr->Release();
             }
         }
@@ -1273,6 +1715,9 @@ extern "C" HRESULT WINAPI DllUnregisterServer()
                                        IID_ITfCategoryMgr, (void**)&pcat)) && pcat)
         {
             pcat->UnregisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIP_KEYBOARD, CLSID_MengPinTsf);
+            pcat->UnregisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, CLSID_MengPinTsf);
+            pcat->UnregisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, CLSID_MengPinTsf);
+            pcat->UnregisterCategory(CLSID_MengPinTsf, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, CLSID_MengPinTsf);
             pcat->Release();
         }
         pip->Unregister(CLSID_MengPinTsf);

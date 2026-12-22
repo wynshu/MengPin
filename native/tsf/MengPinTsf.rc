@@ -1,0 +1,5 @@
+#include <windows.h>
+
+// 输入法图标：嵌入 DLL 资源，注册语言配置时以 DLL 路径 + 索引 0 引用。
+// 若只传外部 .ico 文件，Windows 的 Win+Space 列表会显示系统默认的「简体」占位图标。
+1 ICON "../../src/LocalIME.App/Assets/app.ico"
